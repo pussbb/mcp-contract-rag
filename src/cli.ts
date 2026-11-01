@@ -9,6 +9,8 @@ const HELP = `contract-rag <command>
   serve                          run the MCP server on stdio
   index [--service=N] [--root=P] sync the index now
   usage                          show recorded tool calls
+  dead-code [--service=S] [--max-usage=N] [--limit=L]
+                                 find potentially dead/unused exports
   hook <sync|usage|context>      Claude Code hook handler (reads the event on stdin)
   install-hooks [dir] [--shared] add the hooks to a project's Claude Code settings
   uninstall-hooks [dir] [--shared]
@@ -24,6 +26,9 @@ switch (command) {
     break;
   case 'usage':
     await import('./usage-cli.js');
+    break;
+  case 'dead-code':
+    await (await import('./dead-code-cli.js')).runDeadCodeCli(args);
     break;
   case 'hook':
     await runHook(args[0]);
