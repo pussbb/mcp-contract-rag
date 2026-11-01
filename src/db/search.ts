@@ -313,3 +313,46 @@ export async function getFieldReaders(pool: pg.Pool, service: string, path: stri
   );
   return rows.map((r) => ({ path: r.importer_path as string, reads: r.reads as number }));
 }
+
+export interface DeadCodeRow {
+  service: string;
+  path: string;
+  name: string;
+  type: string;
+  usedBy: number;
+  signature: string;
+  description: string | null;
+}
+
+/**
+ * Find potentially dead code: exports with zero or low usage across the codebase.
+ * Returns exports sorted by usage count (ascending), so least-used items appear first.
+ */
+export async function findDeadCode(pool: pg.Pool, service?: string, maxUsage = 0, limit = 100): Promise<DeadCodeRow[]> {
+  const params: (string | number)[] = [maxUsage];
+  let where = 'WHERE (SELECT count(*)::int FROM codebase_edges ed WHERE ed.service_name = e.service_name AND ed.to_file = e.file_path) <= $1';
+  
+  if (service) {
+    params.push(service);
+    where += ` AND e.service_name = $${params.length}`;
+  }
+  
+  params.push(limit);
+  
+  const { rows } = await pool.query(
+    `${SELECT} ${FROM} ${where}
+     ORDER BY "usedBy" ASC, e.service_name, e.file_path, e.entity_name
+     LIMIT $${params.length}`,
+    params,
+  );
+  
+  return rows.map((r) => ({
+    service: r.service as string,
+    path: r.path as string,
+    name: r.name as string,
+    type: r.type as string,
+    usedBy: r.usedBy as number,
+    signature: r.signature as string,
+    description: r.description as string | null,
+  }));
+}

@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type pg from 'pg';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { searchExports, streamSymbols, streamFileExports, getImporters, getFieldUsage, findFieldOwners, getFieldReaders, listServices, listServiceSummaries, listFiles, findFiles, getDependencies, searchByType } from '../db/index.js';
+import { searchExports, streamSymbols, streamFileExports, getImporters, getFieldUsage, findFieldOwners, getFieldReaders, listServices, listServiceSummaries, listFiles, findFiles, getDependencies, searchByType, findDeadCode } from '../db/index.js';
 import { triage } from '../triage/lmstudio.js';
 import { collectText, jsonArray } from './json-stream.js';
 import { toManifest } from './resources.js';
@@ -204,6 +204,24 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       if (bad) return bad;
       const contracts = await searchByType(pool, type, query, service);
       return { content: [{ type: 'text', text: JSON.stringify(contracts.map(toManifest), null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    'find_dead_code',
+    {
+      description: 'Find potentially dead code: exports with zero or low usage across the codebase. Returns exports sorted by usage count (ascending), so least-used items appear first. Useful for identifying unused functions, components, and types that may be safe to remove. Note: file-level imports are tracked, not individual export usage, so exports in a file that is imported may appear as used even if the specific export is not called.',
+      inputSchema: {
+        service: z.string().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
+        maxUsage: z.number().default(0).describe('Maximum usage count to include (default 0 for truly unused exports; increase to 1-3 for low-usage items)'),
+        limit: z.number().default(100).describe('Maximum number of results to return'),
+      },
+    },
+    async ({ service, maxUsage = 0, limit = 100 }) => {
+      const bad = await unknownServiceError(pool, service);
+      if (bad) return bad;
+      const deadCode = await findDeadCode(pool, service, maxUsage, limit);
+      return { content: [{ type: 'text', text: JSON.stringify(deadCode, null, 2) }] };
     },
   );
 

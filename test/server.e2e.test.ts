@@ -130,6 +130,16 @@ test('search_by_type filters by type, with and without a keyword', opts, async (
   assert.deepEqual(keyed.map((c: { name: string }) => c.name), ['Exporter']);
 });
 
+test('find_dead_code returns exports with zero or low usage', opts, async () => {
+  const unused = await call('find_dead_code', { maxUsage: 0 });
+  assert.ok(Array.isArray(unused));
+  assert.ok(unused.every((c: { usedBy: number }) => c.usedBy === 0));
+  
+  const lowUsage = await call('find_dead_code', { maxUsage: 1, service: 'cs-fixture' });
+  assert.ok(Array.isArray(lowUsage));
+  assert.ok(lowUsage.every((c: { usedBy: number }) => c.usedBy <= 1));
+});
+
 test('search_documents supports keyword search across services and within one service', opts, async () => {
   const all = await call('search_documents', { query: 'authentication' });
   assert.deepEqual(all.results.map((r: { service: string }) => r.service).sort(), ['cs-fixture', 'py-fixture']);
