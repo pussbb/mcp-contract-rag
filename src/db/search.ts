@@ -103,6 +103,36 @@ function buildCandidateFilter(tokens: string[], params: (string | number)[]): { 
   return { sql: `(e.search_tsv @@ to_tsquery('simple', ${tsq}) OR ${likes.join(' OR ')})`, query: `to_tsquery('simple', ${tsq})` };
 }
 
+interface RankedQuery {
+  /** SQL expression (over `e`) for the relevance score. */
+  relevance: string;
+  /** SQL expression for the full-text rank tiebreaker. */
+  textRank: string;
+  /** WHERE clause over `e`, including the keyword `WHERE`. */
+  where: string;
+  /** Predicate on `relevance` applied before ranking, e.g. `relevance >= $5`; empty for none. */
+  minRelevance: string;
+  /** Placeholder for the row limit, e.g. `$6`. */
+  limit: string;
+}
+
+/**
+ * Ranks in a narrow query (id and sort keys only), keeps the top N, then joins back for the wide
+ * columns. Sorting full rows (signature, description) for every candidate spills to disk on large
+ * indexes; and the `usedBy` subquery only runs for the rows that survive the limit.
+ */
+function rankedSql({ relevance, textRank, where, minRelevance, limit }: RankedQuery): string {
+  return `WITH top AS (
+      SELECT id, relevance, priority_score, entity_name, text_rank
+        FROM (SELECT e.id, e.priority_score, e.entity_name, ${relevance} AS relevance, ${textRank} AS text_rank
+                FROM codebase_exports e ${where}) r
+       ${minRelevance ? `WHERE ${minRelevance}` : ''}
+       ORDER BY relevance * 10 + priority_score DESC, text_rank DESC, entity_name
+       LIMIT ${limit})
+    SELECT * FROM (${SELECT}, t.relevance, t.text_rank ${FROM} JOIN top t ON t.id = e.id) s
+     ORDER BY relevance * 10 + priority_score DESC, text_rank DESC, name`;
+}
+
 /** Tier 1: keyword match (identifier-aware) over names, descriptions and signatures, boosted by priority_score. */
 export async function searchExports(pool: pg.Pool, query: string, limit: number, service?: string, minRelevance = 1): Promise<Contract[]> {
   const tokens = tokenize(query);
@@ -118,10 +148,13 @@ export async function searchExports(pool: pg.Pool, query: string, limit: number,
   }
   params.push(minRelevance, limit);
   const { rows } = await pool.query(
-    `SELECT * FROM (${SELECT}, ${relevanceClause} AS relevance, ts_rank_cd(e.search_tsv, ${candidates.query}, 32) AS text_rank ${FROM} ${where}) s
-      WHERE relevance >= $${params.length - 1}
-      ORDER BY relevance * 10 + priority_score DESC, text_rank DESC, name
-      LIMIT $${params.length}`,
+    rankedSql({
+      relevance: relevanceClause,
+      textRank: `ts_rank_cd(e.search_tsv, ${candidates.query}, 32)`,
+      where,
+      minRelevance: `relevance >= $${params.length - 1}`,
+      limit: `$${params.length}`,
+    }),
     params,
   );
   return rows;
@@ -266,10 +299,7 @@ export async function searchByType(pool: pg.Pool, type: string, query?: string, 
   const relevance = tokens.length ? buildRelevanceClause(tokens, identifiers(query!), params) : '0';
   params.push(limit);
   const { rows } = await pool.query(
-    `SELECT * FROM (${SELECT}, ${relevance} AS relevance ${FROM} ${where}) s
-      ${tokens.length ? 'WHERE relevance > 0' : ''}
-      ORDER BY relevance * 10 + priority_score DESC, name
-      LIMIT $${params.length}`,
+    rankedSql({ relevance, textRank: '0', where, minRelevance: tokens.length ? 'relevance > 0' : '', limit: `$${params.length}` }),
     params,
   );
   return rows;
