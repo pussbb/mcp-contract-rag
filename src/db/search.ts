@@ -32,10 +32,15 @@ const splitIdentifier = (word: string): string[] =>
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
 
-/** Query words broken into identifier parts: `getUserById` -> get, user, id. Parts of 2+ chars, stopwords dropped. */
+/**
+ * Query words broken into identifier parts: `getUserById` -> get, user. Stopwords are dropped.
+ * Two-letter parts (`id`, `db`) match almost every signature, so they are skipped whenever a longer
+ * token exists; a query made only of short parts (`db`) keeps them.
+ */
 export function tokenize(query: string): string[] {
-  const parts = query.split(/\s+/).flatMap(splitIdentifier).filter((t) => t.length >= 2 && !STOPWORDS.has(t));
-  return [...new Set(parts)].slice(0, MAX_TOKENS);
+  const parts = [...new Set(query.split(/\s+/).flatMap(splitIdentifier).filter((t) => t.length >= 2 && !STOPWORDS.has(t)))];
+  const long = parts.filter((t) => t.length >= 3);
+  return (long.length ? long : parts).slice(0, MAX_TOKENS);
 }
 
 /**
