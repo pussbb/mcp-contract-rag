@@ -92,6 +92,17 @@ function buildRelevanceClause(tokens: string[], ids: string[], params: (string |
   return parts.join(' + ');
 }
 
+/**
+ * Candidate filter served by the GIN indexes: a token is a word prefix in the full-text vector
+ * (name, description, signature) or a substring of the name (trigram index). Scoring then runs only
+ * on these rows instead of ILIKE-scanning every export. Tokens are `[a-z0-9]+`, so the tsquery is safe.
+ */
+function buildCandidateFilter(tokens: string[], params: (string | number)[]): { sql: string; query: string } {
+  const tsq = `$${params.push(tokens.map((t) => `${t}:*`).join(' | '))}`;
+  const likes = tokens.map((t) => `e.entity_name ILIKE $${params.push(`%${escapeLikePattern(t)}%`)}`);
+  return { sql: `(e.search_tsv @@ to_tsquery('simple', ${tsq}) OR ${likes.join(' OR ')})`, query: `to_tsquery('simple', ${tsq})` };
+}
+
 /** Tier 1: keyword match (identifier-aware) over names, descriptions and signatures, boosted by priority_score. */
 export async function searchExports(pool: pg.Pool, query: string, limit: number, service?: string, minRelevance = 1): Promise<Contract[]> {
   const tokens = tokenize(query);
@@ -99,16 +110,17 @@ export async function searchExports(pool: pg.Pool, query: string, limit: number,
   const params: (string | number)[] = [];
   const relevanceClause = buildRelevanceClause(tokens, identifiers(query), params);
 
-  let where = '';
+  const candidates = buildCandidateFilter(tokens, params);
+  let where = `WHERE ${candidates.sql}`;
   if (service) {
     params.push(service);
-    where = `WHERE e.service_name = $${params.length}`;
+    where += ` AND e.service_name = $${params.length}`;
   }
   params.push(minRelevance, limit);
   const { rows } = await pool.query(
-    `SELECT * FROM (${SELECT}, ${relevanceClause} AS relevance ${FROM} ${where}) s
+    `SELECT * FROM (${SELECT}, ${relevanceClause} AS relevance, ts_rank_cd(e.search_tsv, ${candidates.query}, 32) AS text_rank ${FROM} ${where}) s
       WHERE relevance >= $${params.length - 1}
-      ORDER BY relevance * 10 + priority_score DESC, name
+      ORDER BY relevance * 10 + priority_score DESC, text_rank DESC, name
       LIMIT $${params.length}`,
     params,
   );

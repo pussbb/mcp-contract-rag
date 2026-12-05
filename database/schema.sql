@@ -68,6 +68,15 @@ CREATE TABLE IF NOT EXISTS codebase_tool_usage (
 );
 
 CREATE INDEX IF NOT EXISTS idx_exports_name_trgm ON codebase_exports USING gin (entity_name gin_trgm_ops);
+-- Full-text vector over name (A), description (B) and signature (C). The 'simple' config keeps code words
+-- unstemmed; camelCase names are split so `getUserById` yields get, user, by, id. Generated + STORED, so it
+-- stays consistent with the columns without a trigger.
+ALTER TABLE codebase_exports ADD COLUMN IF NOT EXISTS search_tsv tsvector GENERATED ALWAYS AS (
+    setweight(to_tsvector('simple', regexp_replace(regexp_replace(entity_name, '([a-z0-9])([A-Z])', '\1 \2', 'g'), '([A-Z]+)([A-Z][a-z])', '\1 \2', 'g')), 'A')
+    || setweight(to_tsvector('simple', coalesce(description, '')), 'B')
+    || setweight(to_tsvector('simple', left(signature, 1000)), 'C')
+) STORED;
+CREATE INDEX IF NOT EXISTS idx_exports_search_tsv ON codebase_exports USING gin (search_tsv);
 CREATE INDEX IF NOT EXISTS idx_exports_priority ON codebase_exports (priority_score DESC);
 CREATE INDEX IF NOT EXISTS idx_graph_edges ON codebase_edges (service_name, to_file, from_file);
 CREATE INDEX IF NOT EXISTS idx_tool_usage_tool ON codebase_tool_usage (tool_name, called_at DESC);

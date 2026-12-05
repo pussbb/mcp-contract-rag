@@ -57,7 +57,7 @@ All database writes happen in Node, in one transaction per service under an advi
 | `codebase_edges (from_file, to_file)` without service | two services with `src/index.ts` collide | edges carry `service_name` and are FK-bound to files |
 | Hard-coded `'src/'` prefix and `PROJECT_ROOT = ../../src` | only works for one layout | paths are relative to each service `root` |
 | Hard-coded DB credentials | secrets in code | `database.url` in YAML, usually `${DATABASE_URL}` |
-| `idx_exports_perf ON (entity_name, ...)` for `ILIKE '%x%'` | a btree cannot serve a leading wildcard | `pg_trgm` GIN index on `entity_name` |
+| `idx_exports_perf ON (entity_name, ...)` for `ILIKE '%x%'` | a btree cannot serve a leading wildcard | `pg_trgm` GIN index on `entity_name`, plus a generated `search_tsv` column (`simple` config; name A, description B, signature C; camelCase split) with a GIN index. Search first filters candidates by tsquery prefix or name trigram match, then scores only those rows; `ts_rank_cd` breaks ties |
 | `WHERE entity_name ILIKE $1 OR file_path ILIKE $1` with the raw query as one pattern | "currency conversion" matches nothing | query is tokenized (camelCase/snake_case split, 2+ chars); per token an exact name scores 6, a prefix 4, a substring 3, description and signature +1 each; a whole identifier equal to the name scores 12; +3 when every token of a multi-token query matches |
 | Tier 1 ordered only by folder `CASE` | no relevance | `relevance * 10 + priority_score` |
 | LLM returns free text that is passed on as the answer | model can rewrite or invent signatures | model returns indexes only; contracts are mapped back from DB rows |

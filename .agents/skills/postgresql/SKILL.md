@@ -12,7 +12,7 @@ description: PostgreSQL conventions for this repo (pg driver, configurable schem
 - Tables: `codebase_files` (PK `(service_name, file_path)`, MD5 `content_hash`, `size_bytes`, `mtime_ms`), `codebase_exports`, `codebase_edges`, `codebase_external_deps`, `codebase_meta`. Everything is keyed by `service_name` and cascades from `codebase_files`.
 - Always use parameterized queries (`$1`, `$2`). Never interpolate user or query text into SQL. Constant fragments built in code (e.g. the `CASE` for folder weights) still pass values as parameters.
 - Bulk writes use `INSERT ... SELECT * FROM unnest($1::text[], $2::text[])` with one array per column, not per-row inserts.
-- Keyword search uses `ILIKE '%token%'`; escape `%`, `_` and `\` in tokens. A `pg_trgm` GIN index on `entity_name` backs it. `ILIKE` is not valid inside a btree index definition.
+- Keyword search uses `ILIKE '%token%'`; escape `%`, `_` and `\` in tokens. A `pg_trgm` GIN index on `entity_name` backs it. `codebase_exports.search_tsv` (generated, `simple` config, GIN) narrows candidates first via `to_tsquery('tok:*')`; never ILIKE-scan the whole table. `ILIKE` is not valid inside a btree index definition.
 - The sync runs in one transaction guarded by `pg_advisory_xact_lock` so concurrent hook runs serialize. Keep new write paths inside that transaction.
 - `priority_score` = folder weight + per-importer bonus (capped), from `ranking:` in the YAML; recomputed only after a sync that changed something.
 - Release pool clients in `finally`; end a pool you created yourself.
