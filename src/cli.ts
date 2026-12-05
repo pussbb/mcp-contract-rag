@@ -11,7 +11,7 @@ const HELP = `contract-rag <command>
   usage                          show recorded tool calls
   dead-code [--service=S] [--max-usage=N] [--limit=L]
                                  find potentially dead/unused exports
-  hook <sync|usage|context>      Claude Code hook handler (reads the event on stdin)
+  hook <sync|usage|context|nudge|session> Claude Code hook handler (reads the event on stdin)
   install-hooks [dir] [--shared] add the hooks to a project's Claude Code settings
   uninstall-hooks [dir] [--shared]
   install-skill [dir]            add the contract-rag skill (.claude/skills/contract-rag) to a project

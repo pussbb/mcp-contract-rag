@@ -12,7 +12,7 @@ export function toManifest(c: Contract) {
     name: c.name,
     type: c.type,
     signature: c.signature,
-    description: c.description,
+    ...(c.description ? { description: c.description } : {}),
     usedBy: c.usedBy,
   };
 }

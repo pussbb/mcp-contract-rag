@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { createPool, ensureSchema, recordToolUsage, searchExports, type Contract } from '../db/index.js';
+import { createPool, ensureSchema, findFiles, listServiceSummaries, recordToolUsage, searchExports, streamSymbols, type Contract } from '../db/index.js';
 import { syncAll } from '../parser/indexer.js';
 
 /** Hook input as sent by Claude Code on stdin (only the fields used here). */
@@ -67,6 +67,74 @@ export async function contextHook(event: HookEvent): Promise<string | null> {
     await ensureSchema(pool);
     const contracts = await searchExports(pool, prompt, limit, undefined, minRelevance);
     return contracts.length ? formatContext(contracts, maxChars) : null;
+  } finally {
+    await pool.end();
+  }
+}
+
+/** What a Grep/Glob call is looking for, when it looks like a symbol or a file name. */
+export type NudgeTerm = { kind: 'symbol' | 'file'; term: string };
+
+/**
+ * Reads a Grep/Glob tool input and returns the symbol or file name it is after, or null for
+ * anything else (regexes, content searches, extension-only globs). Pure, so it is easy to test.
+ */
+export function nudgeTerm(toolName: string | undefined, input: unknown): NudgeTerm | null {
+  const pattern = (input as { pattern?: unknown } | null)?.pattern;
+  if (typeof pattern !== 'string') return null;
+  if (toolName === 'Grep') {
+    const word = pattern.trim().replace(/^\\b|\\b$/g, '');
+    return /^[A-Za-z_$][\w$]{2,}$/.test(word) ? { kind: 'symbol', term: word } : null;
+  }
+  if (toolName === 'Glob') {
+    const base = pattern.split('/').pop() ?? '';
+    const parts = base.split(/[*?{}[\],]|\.[A-Za-z0-9]+$/).filter((p) => /^[\w-]{3,}$/.test(p));
+    const best = parts.sort((a, b) => b.length - a.length)[0];
+    return best ? { kind: 'file', term: best } : null;
+  }
+  return null;
+}
+
+/**
+ * PreToolUse on Grep/Glob: when the pattern is a symbol or file name that the index knows, return a
+ * hint naming the matches, so the agent uses the index tools instead. Null when there is nothing to say.
+ */
+export async function nudgeHook(event: HookEvent): Promise<string | null> {
+  const { enabled, limit } = config.hooks.nudge;
+  const target = enabled ? nudgeTerm(event.tool_name, event.tool_input) : null;
+  if (!target) return null;
+  const pool = createPool();
+  try {
+    await ensureSchema(pool);
+    if (target.kind === 'symbol') {
+      const lines: string[] = [];
+      for await (const c of streamSymbols(pool, target.term, limit)) lines.push(`- ${c.name} [${c.type}] ${c.service}:${c.path} (usedBy ${c.usedBy})`);
+      if (!lines.length) return null;
+      return [`contract-rag knows "${target.term}" (exact export match):`, ...lines,
+        'find_symbol gives the signature, get_imports the importers, with no grep. Grep only for call sites.'].join('\n');
+    }
+    const files = await findFiles(pool, target.term, limit);
+    if (!files.length) return null;
+    return [`contract-rag has indexed files matching "${target.term}":`, ...files.map((f) => `- ${f.service}:${f.path} (${f.exports} exports)`),
+      'find_file lists more, list_file_exports shows what a file exports.'].join('\n');
+  } finally {
+    await pool.end();
+  }
+}
+
+/** SessionStart: bring the index up to date, then describe it in a few lines. Null when nothing is indexed. */
+export async function sessionHook(): Promise<string | null> {
+  if (!config.hooks.session.enabled) return null;
+  await syncHook();
+  const pool = createPool();
+  try {
+    await ensureSchema(pool);
+    const services = await listServiceSummaries(pool);
+    if (!services.length) return null;
+    return [
+      'contract-rag index (use its MCP tools instead of grep/find for symbols, files and importers; `service` is the name below):',
+      ...services.map((s) => `- ${s.service}: ${s.files} files, ${s.exports} exports`),
+    ].join('\n');
   } finally {
     await pool.end();
   }

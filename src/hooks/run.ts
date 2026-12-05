@@ -1,4 +1,4 @@
-import { contextHook, syncHook, usageHook, type HookEvent } from './handlers.js';
+import { contextHook, nudgeHook, sessionHook, syncHook, usageHook, type HookEvent } from './handlers.js';
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -28,6 +28,21 @@ export async function runHook(name: string | undefined): Promise<void> {
         const additionalContext = await contextHook(await readEvent());
         if (additionalContext) {
           process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }));
+        }
+        break;
+      }
+      case 'nudge': {
+        const additionalContext = await nudgeHook(await readEvent());
+        if (additionalContext) {
+          process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext } }));
+        }
+        break;
+      }
+      case 'session': {
+        await readEvent();
+        const additionalContext = await sessionHook();
+        if (additionalContext) {
+          process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
         }
         break;
       }

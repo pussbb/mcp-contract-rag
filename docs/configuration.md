@@ -25,6 +25,8 @@ database:
 | `search.candidateLimit` | `2000` | keyword search scores at most this many rows from each candidate source (best full-text rank, highest-priority name matches); lower is faster, higher is more exhaustive |
 | `search.graphLimit` | `5000` | SQL `LIMIT` for the dependency graph resources |
 | `hooks.context.*` | on, 5 contracts, relevance 3, 1500 chars | `UserPromptSubmit` context injection, see [`hooks.md`](./hooks.md) |
+| `hooks.nudge.*` | on, 3 matches | `PreToolUse` hint on Grep/Glob of an indexed symbol or file name |
+| `hooks.session.enabled` | `true` | `SessionStart` sync and per-service summary |
 | `usage.enabled` / `storeInput` | `true` / `true` | `PostToolUse` hook records tool calls in `codebase_tool_usage`; `storeInput` also keeps the arguments. Read it with `yarn usage` |
 | `sync.mtimePrecheck` | `true` | skip reading files whose size and mtime match the stored values |
 | `ranking.folderWeights` | utils/helpers 50, extensions/hooks 40, ... | `priority_score` bonus by case-insensitive path fragment, first match wins |

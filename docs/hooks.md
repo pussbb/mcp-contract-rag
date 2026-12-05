@@ -20,6 +20,8 @@ The project needs a database (`database.url`) and, optionally, its own `contract
 
 | Event | Matcher | Handler | Effect |
 |---|---|---|---|
+| `SessionStart` | all sources | `hook session` | Syncs the index once and adds one line per service (files, exports) to the context, so agents know the valid `service` names without calling `list_services` |
+| `PreToolUse` | `Grep\|Glob` | `hook nudge` | When the pattern is an exact indexed symbol (Grep) or part of an indexed file name (Glob), adds a hint naming the matches and the index tool to use. It never blocks the call; silent for regexes, content searches and unknown names |
 | `UserPromptSubmit` | all prompts | `hook context` | Looks the prompt up in the index and adds the best matching contracts (name, kind, location, one-line signature, summary) to Claude's context **before** it starts, so it reuses existing code without having to think of calling the MCP tool. Silent when nothing matches well enough |
 | `PreToolUse` | `mcp__contract-rag__.*` | `hook sync` | Brings the index up to date (size/mtime pre-check, then MD5) right before a contract-rag tool reads it |
 | `PostToolUse` | `mcp__contract-rag__.*` | `hook usage` | Records the call in `codebase_tool_usage`; `contract-rag usage` summarizes it |
@@ -30,6 +32,11 @@ The project needs a database (`database.url`) and, optionally, its own `contract
 - **Precision over recall.** Only contracts scoring at least `hooks.context.minRelevance` (default 3: a word of the prompt appears in an entity *name*) are injected, at most `limit` (5), at most `maxChars` (1500). Filler words ("add", "fix", "function", ...) are ignored. Slash commands and very short prompts are skipped.
 - **Not synced first.** It reads the index as it is; the sync happens at the next contract-rag tool call. Run `contract-rag index` (or let a tool call do it) after large changes.
 - **Output.** `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}` on stdout, which Claude Code adds to the prompt context.
+
+### Nudge and session hooks
+
+- `hooks.nudge.enabled` / `limit` and `hooks.session.enabled` switch them off or cap the listed matches. Both use plain index lookups (no LLM) and stay silent on any error.
+- The nudge needs an exact match, so its hint is almost always right; a vague pattern gets no hint rather than a wrong one.
 
 ### Safety
 
@@ -42,5 +49,4 @@ Hook behavior is configured in the project's `contract-rag.yaml`, see [`configur
 ## Ideas not built
 
 - A `PreToolUse` check on `Write`/`Edit` that warns when a new export duplicates an indexed one.
-- A `SessionStart` hook that runs the sync once and injects a short per-service summary.
 - Running the context hook through the local LLM triage when the extra latency is acceptable.

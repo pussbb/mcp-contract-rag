@@ -22,7 +22,9 @@ const MCP_MATCHER = 'mcp__contract-rag__.*';
 export const HOOKS: { event: string; matcher?: string; hook: string; timeout: number }[] = [
   { event: 'PreToolUse', matcher: MCP_MATCHER, hook: 'sync', timeout: 15 },
   { event: 'PostToolUse', matcher: MCP_MATCHER, hook: 'usage', timeout: 10 },
+  { event: 'PreToolUse', matcher: 'Grep|Glob', hook: 'nudge', timeout: 5 },
   { event: 'UserPromptSubmit', hook: 'context', timeout: 10 },
+  { event: 'SessionStart', hook: 'session', timeout: 30 },
 ];
 
 const isOurs = (cmd: string) => cmd.includes(CLI) && / hook \w+$/.test(cmd);

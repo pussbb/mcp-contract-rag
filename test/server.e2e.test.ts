@@ -77,9 +77,18 @@ test('list_file_exports lists every contract of a file', opts, async () => {
   assert.deepEqual(r.map((c: { name: string }) => c.name).sort(), ['IRepository', 'Invoice', 'Repository', 'Status']);
 });
 
-test('get_importers returns files that depend on a file', opts, async () => {
-  const r = await call('get_importers', { service: 'cs-fixture', path: 'Helpers/MoneyFormatter.cs' });
-  assert.deepEqual(r.importers, ['Services/InvoiceService.cs']);
+test('get_imports returns importers by default and dependencies on request', opts, async () => {
+  const r = await call('get_imports', { service: 'cs-fixture', path: 'Helpers/MoneyFormatter.cs' });
+  assert.deepEqual(r.files, ['Services/InvoiceService.cs']);
+  assert.equal(r.direction, 'importers');
+  const d = await call('get_imports', { service: 'cs-fixture', path: 'Services/InvoiceService.cs', direction: 'dependencies' });
+  assert.deepEqual(d.files, ['Domain/Repository.cs', 'Helpers/MoneyFormatter.cs']);
+});
+
+test('find_symbol lists the first importers inline', opts, async () => {
+  const r = await call('find_symbol', { name: 'MoneyFormatter' });
+  assert.deepEqual(r[0].importers, ['Services/InvoiceService.cs']);
+  assert.ok(!('description' in r[0]) || r[0].description); // empty descriptions are dropped
 });
 
 test('list_services reports file and export counts per service', opts, async () => {
@@ -89,14 +98,14 @@ test('list_services reports file and export counts per service', opts, async () 
   assert.ok(r.every((s: { files: number; exports: number }) => s.files > 0 && s.exports > 0));
 });
 
-test('list_files browses a service, optionally under a prefix', opts, async () => {
-  const all = await call('list_files', { service: 'cs-fixture' });
+test('find_file browses a service, optionally under a prefix', opts, async () => {
+  const all = await call('find_file', { service: 'cs-fixture' });
   assert.deepEqual(all.map((f: { path: string }) => f.path), ['Domain/Repository.cs', 'Helpers/MoneyFormatter.cs', 'Services/InvoiceService.cs']);
   const repo = all.find((f: { path: string }) => f.path === 'Domain/Repository.cs');
   assert.equal(repo.exports, 4);
-  const under = await call('list_files', { service: 'cs-fixture', prefix: 'Helpers/' });
+  const under = await call('find_file', { service: 'cs-fixture', prefix: 'Helpers/' });
   assert.deepEqual(under.map((f: { path: string }) => f.path), ['Helpers/MoneyFormatter.cs']);
-  assert.deepEqual(await call('list_files', { service: 'cs-fixture', prefix: '%' }), []); // LIKE wildcards are literal
+  assert.deepEqual(await call('find_file', { service: 'cs-fixture', prefix: '%' }), []); // LIKE wildcards are literal
 });
 
 test('find_file matches part of a path, across services or in one', opts, async () => {
@@ -106,27 +115,22 @@ test('find_file matches part of a path, across services or in one', opts, async 
   assert.deepEqual(one.map((f: { service: string }) => f.service), ['py-fixture']);
 });
 
-test('get_dependencies returns the files a file imports', opts, async () => {
-  const r = await call('get_dependencies', { service: 'cs-fixture', path: 'Services/InvoiceService.cs' });
-  assert.deepEqual(r.dependencies, ['Domain/Repository.cs', 'Helpers/MoneyFormatter.cs']);
-});
-
 test('unknown service is an error listing valid names, not an empty result', opts, async () => {
-  const res = await client.callTool({ name: 'get_importers', arguments: { service: 'no-such-repo', path: 'x.ts' } });
+  const res = await client.callTool({ name: 'get_imports', arguments: { service: 'no-such-repo', path: 'x.ts' } });
   assert.equal(res.isError, true);
   const text = (res.content as { text: string }[])[0].text;
   assert.match(text, /Unknown service "no-such-repo"/);
   assert.match(text, /cs-fixture/);
-  for (const [name, args] of [['list_files', {}], ['get_dependencies', { path: 'x.ts' }], ['find_file', { query: 'xx' }]] as const) {
+  for (const [name, args] of [['find_file', { prefix: 'x' }], ['get_imports', { path: 'x.ts', direction: 'dependencies' }], ['find_file', { query: 'xx' }]] as const) {
     const bad = await client.callTool({ name, arguments: { service: 'no-such-repo', ...args } });
     assert.equal(bad.isError, true, name);
   }
 });
 
-test('search_by_type filters by type, with and without a keyword', opts, async () => {
-  const all = await call('search_by_type', { type: 'abstract_class' });
+test('match_internal_utilities with type filters by kind, with and without a keyword', opts, async () => {
+  const all = await call('match_internal_utilities', { type: 'abstract_class' });
   assert.ok(all.some((c: { name: string }) => c.name === 'Repository'));
-  const keyed = await call('search_by_type', { type: 'abstract_class', query: 'exporter', service: 'py-fixture' });
+  const keyed = await call('match_internal_utilities', { type: 'abstract_class', query: 'exporter', service: 'py-fixture' });
   assert.deepEqual(keyed.map((c: { name: string }) => c.name), ['Exporter']);
 });
 
@@ -178,6 +182,25 @@ test('resource: all exports pages with offset and limit', opts, async () => {
   assert.deepEqual([...page1, ...page2], everything.slice(0, 4));
   assert.deepEqual(await readJson('codebase://exports/all?offset=100000&limit=5'), []);
   assert.ok((await readJson('codebase://exports/all')).length > 0); // no query string
+});
+
+test('PreToolUse nudge points Grep/Glob at the index only for indexed names', opts, async () => {
+  const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
+  const run = (tool_name: string, pattern: string) =>
+    execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'nudge'], { cwd: repo, env, input: JSON.stringify({ tool_name, tool_input: { pattern } }) }).toString();
+  const sym = JSON.parse(run('Grep', 'MoneyFormatter'));
+  assert.equal(sym.hookSpecificOutput.hookEventName, 'PreToolUse');
+  assert.match(sym.hookSpecificOutput.additionalContext, /MoneyFormatter \[class\] cs-fixture:Helpers\/MoneyFormatter\.cs/);
+  assert.match(JSON.parse(run('Glob', '**/Money*.cs')).hookSpecificOutput.additionalContext, /cs-fixture:Helpers\/MoneyFormatter\.cs/);
+  assert.equal(run('Grep', 'NoSuchSymbolAnywhere'), '');
+  assert.equal(run('Grep', 'foo.*bar\\('), '');
+});
+
+test('SessionStart hook summarizes the indexed services', opts, async () => {
+  const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
+  const out = JSON.parse(execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'session'], { cwd: repo, env, input: '{}' }).toString());
+  assert.equal(out.hookSpecificOutput.hookEventName, 'SessionStart');
+  assert.match(out.hookSpecificOutput.additionalContext, /- cs-fixture: \d+ files, \d+ exports/);
 });
 
 test('PostToolUse hook records contract-rag calls only', opts, async () => {

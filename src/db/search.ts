@@ -225,6 +225,31 @@ export async function getImporters(pool: pg.Pool, service: string, path: string)
   return rows.map((r) => r.from_file as string);
 }
 
+/**
+ * Up to `perFile` importing files for each of the given files, in one query (alphabetical per file).
+ * Keys are `service\u0000path`; files nobody imports are absent.
+ */
+export async function getTopImporters(pool: pg.Pool, files: { service: string; path: string }[], perFile: number): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!files.length) return out;
+  const { rows } = await pool.query(
+    `SELECT service_name, to_file, from_file FROM (
+       SELECT service_name, to_file, from_file,
+              row_number() OVER (PARTITION BY service_name, to_file ORDER BY from_file) AS rn
+         FROM (SELECT DISTINCT service_name, to_file, from_file FROM codebase_edges
+                WHERE (service_name, to_file) IN (SELECT * FROM unnest($1::text[], $2::text[]))) d
+     ) t WHERE rn <= $3`,
+    [files.map((f) => f.service), files.map((f) => f.path), perFile],
+  );
+  for (const r of rows) {
+    const key = `${r.service_name}\u0000${r.to_file}`;
+    const list = out.get(key) ?? [];
+    list.push(r.from_file as string);
+    out.set(key, list);
+  }
+  return out;
+}
+
 /** Names of every indexed service, alphabetical. */
 export async function listServices(pool: pg.Pool): Promise<string[]> {
   const { rows } = await pool.query('SELECT DISTINCT service_name FROM codebase_files ORDER BY service_name');

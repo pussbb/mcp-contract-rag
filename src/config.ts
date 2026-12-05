@@ -62,6 +62,16 @@ const schema = z.object({
       /** Cap on the injected text. */
       maxChars: int.default(1500),
     }).prefault({}),
+    /** PreToolUse hook on Grep/Glob: point at the index when the pattern is an indexed symbol or file name. */
+    nudge: z.object({
+      enabled: bool.default(true),
+      /** Max matches listed in the hint. */
+      limit: int.default(3),
+    }).prefault({}),
+    /** SessionStart hook: sync the index and add a one-line summary per service. */
+    session: z.object({
+      enabled: bool.default(true),
+    }).prefault({}),
   }).prefault({}),
   usage: z.object({
     /** Record MCP tool calls through the PostToolUse hook. */
