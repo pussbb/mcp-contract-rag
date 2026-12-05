@@ -28,7 +28,7 @@ static class Analyzer
                     case BaseNamespaceDeclarationSyntax n:
                         Walk(n.Members, ns.Length == 0 ? n.Name.ToString() : ns + "." + n.Name, depth);
                         break;
-                    case BaseTypeDeclarationSyntax t when TopLevelVisible(t.Modifiers):
+                    case BaseTypeDeclarationSyntax t when !t.Identifier.IsMissing && Visible(t.Modifiers, depth):
                         Add(t.Identifier.Text, TypeKind(t), TypeSignature(t, source), t, t.AttributeLists, ns);
                         // Walk nested types
                         if (t is TypeDeclarationSyntax td)
@@ -36,7 +36,7 @@ static class Analyzer
                             Walk(td.Members, ns, depth + 1);
                         }
                         break;
-                    case DelegateDeclarationSyntax d when TopLevelVisible(d.Modifiers):
+                    case DelegateDeclarationSyntax d when Visible(d.Modifiers, depth):
                         Add(d.Identifier.Text, "delegate", Truncate(Slice(source, StartOf(d), d.Span.End).TrimEnd(';')), d, d.AttributeLists, ns);
                         break;
                 }
@@ -58,16 +58,23 @@ static class Analyzer
             .Where(u => u.StaticKeyword.IsKind(SyntaxKind.None) && u.Name is not null)
             .Select(u => u.Name!.ToString()).Distinct().ToList();
 
+        var globalImports = root.Usings
+            .Where(u => u.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) && u.StaticKeyword.IsKind(SyntaxKind.None) && u.Alias is null && u.Name is not null)
+            .Select(u => u.Name!.ToString()).Distinct().ToList();
+
         var references = new HashSet<string>();
         foreach (var name in root.DescendantNodes().OfType<SimpleNameSyntax>())
         {
             references.Add(name.Identifier.Text);
             if (name.Parent is AttributeSyntax) references.Add(name.Identifier.Text + "Attribute");
         }
-        return new AnalysisResult(exports, imports, references.ToList());
+        return new AnalysisResult(exports, imports, references.ToList(), globalImports);
     }
 
-    static bool TopLevelVisible(SyntaxTokenList mods) => !mods.Any(m => m.Text is "private" or "file");
+    /// <summary>A nested type with no access modifier is private; a top-level one is internal.</summary>
+    static bool Visible(SyntaxTokenList mods, int depth) => depth == 0
+        ? !mods.Any(m => m.Text is "private" or "file")
+        : mods.Any(m => m.Text is "public" or "protected" or "internal") && !mods.Any(m => m.Text == "private");
 
     static string TypeKind(BaseTypeDeclarationSyntax t) => t switch
     {
@@ -112,7 +119,7 @@ static class Analyzer
         {
             case MethodDeclarationSyntax x when x.ExplicitInterfaceSpecifier is null:
                 // Mark extension methods
-                var isExtension = x.Modifiers.Any(m => m.Text == "this");
+                var isExtension = x.ParameterList.Parameters.FirstOrDefault()?.Modifiers.Any(p => p.IsKind(SyntaxKind.ThisKeyword)) == true;
                 var sig = Slice(source, start, EndBefore(x, x.Body, x.ExpressionBody)).TrimEnd(';').TrimEnd();
                 return isExtension ? sig + " // extension method" : sig;
             case ConstructorDeclarationSyntax x:

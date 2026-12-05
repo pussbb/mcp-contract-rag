@@ -45,8 +45,8 @@ export async function crawlDocs(root: string, extraIgnoreDirs: string[] = []): P
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       if (entry.isDirectory()) {
         if (!ignored.has(entry.name)) await walk(path.join(dir, entry.name));
-      } else if (entry.isFile() && DOC_EXTENSIONS.includes(path.extname(entry.name))) {
-        files.push(path.relative(root, path.join(dir, entry.name)));
+      } else if (entry.isFile() && DOC_EXTENSIONS.includes(path.extname(entry.name).toLowerCase())) {
+        files.push(path.relative(root, path.join(dir, entry.name)).split(path.sep).join('/'));
       }
     }
   }

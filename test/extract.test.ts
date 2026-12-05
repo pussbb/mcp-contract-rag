@@ -68,3 +68,60 @@ export const A = () => {
   const def = fieldUsage!.find((f) => f.entityName === 'default')!;
   assert.deepEqual(def.fields, [{ name: 'value', count: 1 }]);
 });
+
+test('.mts and .cts files parse as TypeScript', () => {
+  const code = 'export function f(a: number): string { return ""; }\n';
+  assert.equal(analyzeSource(code, 'a.mts').exports[0]!.name, 'f');
+  assert.equal(analyzeSource('export const g = <T,>(a: T): T => a;\n', 'a.cts').exports[0]!.name, 'g');
+});
+
+test('namespaces get a real signature', () => {
+  const [ns] = analyzeSource('export namespace Api { export const a = 1; }\n', 'a.ts').exports;
+  assert.equal(ns!.signature, 'namespace Api');
+});
+
+test('destructured exports produce one contract per bound name', () => {
+  const code = 'export const { a, b: c, ...rest } = obj;\nexport const [d, , e = 1] = arr;\nconst { f } = obj;\nexport { f };\n';
+  assert.deepEqual(analyzeSource(code, 'a.ts').exports.map((x) => x.name), ['a', 'c', 'rest', 'd', 'e', 'f']);
+});
+
+test('export { x as default } and export = mark the default export under the local name', () => {
+  const named = analyzeSource('function foo() {}\nexport { foo as default };\n', 'a.ts');
+  assert.deepEqual(named.exports.map((e) => e.name), ['foo']);
+  assert.equal(named.defaultExport, 'foo');
+  const assignment = analyzeSource('function bar() {}\nexport = bar;\n', 'a.ts');
+  assert.deepEqual(assignment.exports.map((e) => e.name), ['bar']);
+  assert.equal(assignment.defaultExport, 'bar');
+});
+
+test('class property initializers stay out of the contract', () => {
+  const code = 'export class C { handler = () => { const secret = "body"; return secret; }; static x: number = 5; m() {} }\n';
+  const [cls] = analyzeSource(code, 'a.ts').exports;
+  assert.equal(cls!.signature, 'class C {\n  handler\n  static x: number\n  m()\n}');
+});
+
+test('JSDoc tag bodies stay out of the summary, and a line comment does not hide the doc', () => {
+  const tags = '/**\n * Summary.\n * @example\n * const leaked = call();\n * @param a first\n *   continued\n * @deprecated\n */\nexport function f(a) {}\n';
+  assert.equal(analyzeSource(tags, 'a.ts').exports[0]!.description, '[deprecated] Summary.');
+  const lineAfter = '/** Doc. */\n// eslint-disable-next-line\nexport function f() {}\n';
+  assert.equal(analyzeSource(lineAfter, 'a.ts').exports[0]!.description, 'Doc.');
+});
+
+test('dynamic imports, require, import= and import types count as imports', () => {
+  const code = `import './static';
+const L = lazy(() => import('./Page'));
+const r = require('./cjs');
+import e = require('./eq');
+export type T = import('./types').X;
+const again = import('./static');
+const computed = import(name);
+`;
+  assert.deepEqual(analyzeSource(code, 'a.ts').imports, ['./static', './Page', './cjs', './eq', './types']);
+});
+
+test('field usage: direct member access on an import and satisfies are counted', () => {
+  const code = 'import cfg from "./cfg";\nimport { useA } from "./a";\nexport const p = cfg.port;\nconst { x } = useA() satisfies Y;\n';
+  const { fieldUsage } = analyzeSource(code, 'a.ts');
+  assert.deepEqual(fieldUsage!.find((f) => f.entityName === 'default')!.fields, [{ name: 'port', count: 1 }]);
+  assert.deepEqual(fieldUsage!.find((f) => f.entityName === 'useA')!.fields, [{ name: 'x', count: 1 }]);
+});

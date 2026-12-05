@@ -1,8 +1,20 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { detectLanguage, getChangedDocPaths } from '../src/parser/docs.js';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { crawlDocs, detectLanguage, getChangedDocPaths } from '../src/parser/docs.js';
 
 describe('document extraction', () => {
+  it('finds documents whatever the case of their extension', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'docs-'));
+    mkdirSync(path.join(root, 'sub'));
+    writeFileSync(path.join(root, 'README.MD'), '# upper');
+    writeFileSync(path.join(root, 'sub', 'a.md'), '# lower');
+    writeFileSync(path.join(root, 'code.ts'), '');
+    assert.deepEqual(await crawlDocs(root), ['README.MD', 'sub/a.md']);
+  });
+
   it('does not classify newly added documents as changed', () => {
     const stored = new Map([
       ['docs/old.md', { hash: 'old-hash', size: 10, mtime: 1 }],

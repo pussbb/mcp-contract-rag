@@ -1,6 +1,6 @@
 import { builtinModules } from 'node:module';
 import path from 'node:path';
-import { loadConfig, createMatchPath } from 'tsconfig-paths';
+import { loadConfig, createMatchPath, type MatchPath } from 'tsconfig-paths';
 import { config, languageOf, type Language } from '../config.js';
 
 const TS_EXTENSIONS = config.languages.typescript.extensions;
@@ -15,8 +15,7 @@ export type Resolver = (fromRel: string, specifier: string) => string | null;
  * Python resolves dotted and relative module names to `.py` / `__init__.py` files.
  */
 export function createResolver(root: string, knownFiles: Set<string>): Resolver {
-  const cfg = loadConfig(root);
-  const matchPath = cfg.resultType === 'success' ? createMatchPath(cfg.absoluteBaseUrl, cfg.paths) : null;
+  const matchPath = loadAliasMatcher(root);
 
   // Resolves an absolute path to a known file, trying all TypeScript extension variants
   const lookup = (abs: string): string | null => {
@@ -69,6 +68,17 @@ export function createResolver(root: string, knownFiles: Set<string>): Resolver 
       default: return null; // C# edges are type-based, see dotnet.ts
     }
   };
+}
+
+/** Path-alias matcher from the root tsconfig.json; a missing or malformed file only disables aliases. */
+function loadAliasMatcher(root: string): MatchPath | null {
+  try {
+    const cfg = loadConfig(root);
+    return cfg.resultType === 'success' ? createMatchPath(cfg.absoluteBaseUrl, cfg.paths) : null;
+  } catch (err) {
+    console.error(`ignoring tsconfig.json in ${root}: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
 }
 
 const NODE_BUILTINS = new Set(builtinModules);

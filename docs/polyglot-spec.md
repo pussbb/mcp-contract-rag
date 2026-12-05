@@ -28,7 +28,7 @@ Source: the "Polyglot Contract-Based MCP RAG Assistant" specification. This page
 - **Description**: the XML doc `<summary>` with `<see cref>` flattened; `[Obsolete]` adds a `[deprecated]` prefix.
 - **Edges**: C# imports are namespaces, so file-to-file edges are type based. File A depends on file B when A mentions a type that B declares and B's namespace is visible to A (a `using`, A's own namespace, or a parent of it). Because one new type can change edges in other files, any C# change re-analyzes all C# files of that service (Roslyn parses thousands of files per second).
 - **Packages**: `using` namespaces are mapped to `<PackageReference>` ids from the service's `.csproj` files by longest prefix and stored as `ecosystem = 'nuget'`. `System.*` and in-repo namespaces match nothing.
-- **Build**: `yarn build:dotnet`, or automatically on first use (`languages.csharp.autoBuild`). The first build restores NuGet packages and can take minutes, longer than the hook's 15 s timeout; run `yarn build:dotnet` once up front. The hook only ever delays, never blocks, the tool call.
+- **Build**: `yarn build:dotnet`, or automatically on first use and whenever the extractor source is newer than the build (`languages.csharp.autoBuild`). The first build restores NuGet packages and can take minutes, longer than the hook's 15 s timeout; run `yarn build:dotnet` once up front. The hook only ever delays, never blocks, the tool call.
 
 ## Data flow
 

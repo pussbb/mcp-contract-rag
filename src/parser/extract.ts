@@ -26,6 +26,8 @@ export interface Analysis {
   fieldUsage?: FieldUsage[];
   /** Name of the entity exported as `default`, if any. */
   defaultExport?: string;
+  /** C# only: namespaces imported with `global using`, visible to every file. */
+  globalImports?: string[];
 }
 
 export interface FieldUsage {
@@ -57,7 +59,7 @@ const MAX_CLASS_MEMBERS_TO_SHOW = 20;
  * so the graph edge points at the barrel and the barrel's own edge points at the provider.
  */
 export function analyzeSource(code: string, filePath: string): Analysis {
-  const isTs = /\.tsx?$/.test(filePath);
+  const isTs = /\.([cm]ts|tsx?)$/.test(filePath);
   const isJsxFile = /\.[tj]sx$/.test(filePath);
   const plugins: ParserPlugin[] = ['decorators-legacy'];
   if (isTs) plugins.push('typescript');
@@ -76,7 +78,7 @@ export function analyzeSource(code: string, filePath: string): Analysis {
       ? stmt.declaration : stmt;
     if (!decl) continue;
     if (decl.type === 'VariableDeclaration') {
-      for (const d of decl.declarations) if (d.id.type === 'Identifier') locals.set(d.id.name, { node: decl, declarator: d });
+      for (const d of decl.declarations) for (const bound of bindingNames(d.id)) locals.set(bound, { node: decl, declarator: d });
     } else if (decl.id?.name) {
       locals.set(decl.id.name, { node: decl });
     }
@@ -111,6 +113,8 @@ export function analyzeSource(code: string, filePath: string): Analysis {
         return { type: 'type', signature: truncate(slice(node), MAX_SIGNATURE_LENGTH) };
       case 'TSEnumDeclaration':
         return { type: 'enum', signature: truncate(slice(node), MAX_SIGNATURE_LENGTH) };
+      case 'TSModuleDeclaration':
+        return { type: 'const', signature: code.slice(node.start, node.body.start).trim() };
       default:
         return { type: 'const', signature: `export default ${node.type}` };
     }
@@ -146,8 +150,14 @@ export function analyzeSource(code: string, filePath: string): Analysis {
       .filter((m: AstNode) => !m.accessibility || m.accessibility === 'public')
       .filter((m: AstNode) => m.key && m.key.type !== 'PrivateName')
       .slice(0, MAX_CLASS_MEMBERS_TO_SHOW)
-      .map((m: AstNode) => `  ${(m.body ? code.slice(m.start, m.body.start) : slice(m)).trim().replace(/;$/, '')}`);
+      .map((m: AstNode) => `  ${memberHead(m).trim().replace(/;$/, '')}`);
     return truncate(`${head} {\n${members.join('\n')}\n}`, MAX_SIGNATURE_LENGTH);
+  };
+
+  // The member without its body or initializer: a contract never carries implementation.
+  const memberHead = (m: AstNode): string => {
+    if (m.body) return code.slice(m.start, m.body.start);
+    return m.value ? code.slice(m.start, m.value.start).replace(/=\s*$/, '') : slice(m);
   };
 
   for (const stmt of body) {
@@ -171,7 +181,7 @@ export function analyzeSource(code: string, filePath: string): Analysis {
         if (stmt.declaration) {
           const decl = stmt.declaration;
           if (decl.type === 'VariableDeclaration') {
-            for (const d of decl.declarations) if (d.id.type === 'Identifier') add(d.id.name, describeDeclarator(d, d.id.name), stmt);
+            for (const d of decl.declarations) for (const bound of bindingNames(d.id)) add(bound, describeDeclarator(d, bound), stmt);
           } else if (decl.id?.name) {
             add(decl.id.name, describeDecl(decl, decl.id.name), stmt);
           }
@@ -180,7 +190,14 @@ export function analyzeSource(code: string, filePath: string): Analysis {
             if (spec.type !== 'ExportSpecifier') continue;
             const exported = spec.exported.name ?? spec.exported.value;
             const entry = locals.get(spec.local.name);
-            if (entry) add(exported, describeEntry(entry, exported), entry.declarator ? entry.node : entry.node);
+            if (!entry) continue;
+            if (exported === 'default') {
+              // Stored under its own name, like `export default foo`; `default` is not a searchable name.
+              defaultExport = spec.local.name;
+              add(spec.local.name, describeEntry(entry, spec.local.name), entry.node);
+            } else {
+              add(exported, describeEntry(entry, exported), entry.node);
+            }
           }
         }
         break;
@@ -203,8 +220,24 @@ export function analyzeSource(code: string, filePath: string): Analysis {
         }
         break;
       }
+      case 'TSExportAssignment': {
+        const entry = stmt.expression.type === 'Identifier' ? locals.get(stmt.expression.name) : undefined;
+        if (entry) {
+          defaultExport = stmt.expression.name;
+          add(stmt.expression.name, describeEntry(entry, stmt.expression.name), entry.node);
+        }
+        break;
+      }
       default:
     }
+  }
+
+  // Imports that are not top-level statements, appended after the static ones
+  for (const stmt of body) {
+    walk(stmt, (n) => {
+      const specifier = moduleSpecifierOf(n);
+      if (specifier !== undefined && !imports.includes(specifier)) imports.push(specifier);
+    });
   }
 
   // Analyze field usage patterns
@@ -213,8 +246,8 @@ export function analyzeSource(code: string, filePath: string): Analysis {
   return { exports: [...found.values()], imports, fieldUsage, defaultExport };
 
   function jsdoc(host: AstNode | undefined): string | null {
-    const comments = host?.leadingComments ?? [];
-    const c = comments.at(-1);
+    const comments: Comment[] = host?.leadingComments ?? [];
+    const c = comments.findLast((comment) => comment.type === 'CommentBlock' && comment.value.startsWith('*'));
     return c ? cleanJsdoc(c) : null;
   }
 }
@@ -224,12 +257,14 @@ export function cleanJsdoc(comment: Comment): string | null {
   const lines = comment.value.split('\n').map((l: string) => l.replace(/^\s*\*+ ?/, '').trim());
   const summary: string[] = [];
   let deprecated = false;
+  let inTags = false; // the summary ends at the first tag; what follows belongs to the tags
   for (const line of lines) {
     if (line.startsWith('@')) {
+      inTags = true;
       if (line.startsWith('@deprecated')) deprecated = true;
       continue;
     }
-    if (line) summary.push(line);
+    if (line && !inTags) summary.push(line);
   }
   let text = summary.join(' ').replace(/\{@link\s+([^}\s|]+)[^}]*\}/g, '$1').replace(/\s+/g, ' ').trim();
   if (deprecated) text = `[deprecated] ${text}`.trim();
@@ -243,6 +278,42 @@ function defaultName(filePath: string): string {
 
 function truncate(s: string, n: number): string {
   return s.length > n ? `${s.slice(0, n - 1)}…` : s;
+}
+
+/** Every name a binding pattern introduces: `{ a, b: c, ...d }` and `[e, f = 1]` included. */
+function bindingNames(pattern: AstNode | null): string[] {
+  switch (pattern?.type) {
+    case 'Identifier': return [pattern.name];
+    case 'ObjectPattern': return pattern.properties.flatMap((p: AstNode) => bindingNames(p.type === 'RestElement' ? p : p.value));
+    case 'ArrayPattern': return pattern.elements.flatMap(bindingNames);
+    case 'AssignmentPattern': return bindingNames(pattern.left);
+    case 'RestElement': return bindingNames(pattern.argument);
+    default: return [];
+  }
+}
+
+function walk(node: AstNode | null | undefined, visit: (n: AstNode) => void): void {
+  if (!node || typeof node.type !== 'string') return;
+  visit(node);
+  for (const key of Object.keys(node)) {
+    if (key === 'leadingComments' || key === 'trailingComments' || key === 'innerComments') continue;
+    const child = node[key];
+    if (Array.isArray(child)) for (const c of child) walk(c, visit);
+    else if (child && typeof child === 'object') walk(child, visit);
+  }
+}
+
+/** The literal module named by `import('x')`, `require('x')`, `import a = require('x')` or `import('x').T`. */
+function moduleSpecifierOf(n: AstNode): string | undefined {
+  const literal = (node: AstNode | undefined): string | undefined => (node?.type === 'StringLiteral' ? node.value : undefined);
+  switch (n.type) {
+    case 'ImportExpression':
+    case 'TSImportType':
+      return literal(n.source);
+    case 'CallExpression': return n.callee.type === 'Identifier' && n.callee.name === 'require' ? literal(n.arguments[0]) : undefined;
+    case 'TSImportEqualsDeclaration': return n.moduleReference.type === 'TSExternalModuleReference' ? literal(n.moduleReference.expression) : undefined;
+    default: return undefined;
+  }
 }
 
 interface ImportBinding {
@@ -262,7 +333,7 @@ function analyzeFieldUsage(body: AstNode[], importBindings: Map<string, ImportBi
 
   const bindingOf = (expr: AstNode | null | undefined): ImportBinding | undefined => {
     if (!expr) return undefined;
-    if (expr.type === 'AwaitExpression' || expr.type === 'TSNonNullExpression' || expr.type === 'TSAsExpression') return bindingOf(expr.argument ?? expr.expression);
+    if (expr.type === 'AwaitExpression' || expr.type === 'TSNonNullExpression' || expr.type === 'TSAsExpression' || expr.type === 'TSSatisfiesExpression') return bindingOf(expr.argument ?? expr.expression);
     if (expr.type === 'CallExpression' && expr.callee.type === 'Identifier') return importBindings.get(expr.callee.name);
     if (expr.type === 'Identifier') return aliases.get(expr.name) ?? importBindings.get(expr.name);
     return undefined;
@@ -273,17 +344,6 @@ function analyzeFieldUsage(body: AstNode[], importBindings: Map<string, ImportBi
     let entry = counts.get(key);
     if (!entry) counts.set(key, (entry = { binding, fields: new Map() }));
     entry.fields.set(field, (entry.fields.get(field) ?? 0) + 1);
-  };
-
-  const walk = (node: AstNode | null | undefined, visit: (n: AstNode) => void): void => {
-    if (!node || typeof node.type !== 'string') return;
-    visit(node);
-    for (const key of Object.keys(node)) {
-      if (key === 'leadingComments' || key === 'trailingComments' || key === 'innerComments') continue;
-      const child = node[key];
-      if (Array.isArray(child)) for (const c of child) walk(c, visit);
-      else if (child && typeof child === 'object') walk(child, visit);
-    }
   };
 
   // Pass 1: `const x = useAuth()` / `const x = other` aliases. Repeat so an alias of an alias resolves.
@@ -310,7 +370,7 @@ function analyzeFieldUsage(body: AstNode[], importBindings: Map<string, ImportBi
           else if (prop.key.type === 'StringLiteral') record(binding, prop.key.value);
         }
       } else if ((n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') && n.object.type === 'Identifier') {
-        const binding = aliases.get(n.object.name);
+        const binding = aliases.get(n.object.name) ?? importBindings.get(n.object.name);
         if (!binding) return;
         if (!n.computed && n.property.type === 'Identifier') record(binding, n.property.name);
         else if (n.computed && n.property.type === 'StringLiteral') record(binding, n.property.value);

@@ -19,4 +19,4 @@ Console.Out.Write(JsonSerializer.Serialize(output, options));
 
 record ErrorResult(string Error);
 record ExportInfo(string Name, string Type, string Signature, string? Description, string Namespace);
-record AnalysisResult(List<ExportInfo> Exports, List<string> Imports, List<string> References);
+record AnalysisResult(List<ExportInfo> Exports, List<string> Imports, List<string> References, List<string> GlobalImports);

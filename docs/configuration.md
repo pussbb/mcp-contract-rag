@@ -32,7 +32,7 @@ database:
 | `ignore.dirs` / `ignore.files` | build output, VCS, venvs, tests, generated code | directory names and file-name regexes to skip |
 | `languages.<lang>.extensions` | ts/tsx/js/jsx/mjs, py, cs | language is chosen per file by extension |
 | `languages.python.command` | `python3` | interpreter for the Python extractor |
-| `languages.csharp.command` / `autoBuild` | `dotnet` / `true` | .NET SDK and whether the Roslyn extractor is built on first use |
+| `languages.csharp.command` / `autoBuild` | `dotnet` / `true` | .NET SDK and whether the Roslyn extractor is built on first use and rebuilt when its source is newer than the build |
 | `docs.extensions` | .md, .markdown, .rst, .txt | file extensions to index as documentation |
 | `docs.maxTokens` | `4000` | max tokens to send to local AI for document relevance scoring |
 | `docs.maxContentLength` | `100000` | max document length in characters for full-text search |

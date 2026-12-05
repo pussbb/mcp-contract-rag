@@ -265,7 +265,10 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
       const record = (p: string): FileRecord => ({ path: p, hash: hashes.get(p)!, language: languageOf(p), size: meta.get(p)!.size, mtime: meta.get(p)!.mtime });
 
       await upsertFiles(client, name, touched.map(record));
-      if (!changed.length && !removed.length) return stats;
+      if (!changed.length && !removed.length) {
+        await syncDocs(client, name, root, service.ignoreDirs, log); // docs can change without any code change
+        return stats;
+      }
 
       const { structural, csChanged, edgeSources } = determineEdgeSources(rels, added, removed, changed);
 

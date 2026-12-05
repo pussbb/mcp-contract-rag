@@ -10,6 +10,7 @@ import sys
 MAX_DESC = 400
 ABC_BASES = {"ABC", "abc.ABC"}
 ABSTRACT_DECORATORS = {"abstractmethod", "abc.abstractmethod"}
+ABC_METACLASSES = {"ABCMeta", "abc.ABCMeta"}
 
 
 def describe(node):
@@ -27,33 +28,13 @@ def is_abstract_method(fn):
 def function_signature(fn, indent="", prefix=""):
     kw = "async def" if isinstance(fn, ast.AsyncFunctionDef) else "def"
     returns = f" -> {ast.unparse(fn.returns)}" if fn.returns else ""
-    # Build args with type annotations
-    args_parts = []
-    for arg in fn.args.args:
-        arg_str = arg.arg
-        if arg.annotation:
-            arg_str += f": {ast.unparse(arg.annotation)}"
-        args_parts.append(arg_str)
-    # Handle *args
-    if fn.args.vararg:
-        vararg_str = f"*{fn.args.vararg.arg}"
-        if fn.args.vararg.annotation:
-            vararg_str += f": {ast.unparse(fn.args.vararg.annotation)}"
-        args_parts.append(vararg_str)
-    # Handle **kwargs
-    if fn.args.kwarg:
-        kwarg_str = f"**{fn.args.kwarg.arg}"
-        if fn.args.kwarg.annotation:
-            kwarg_str += f": {ast.unparse(fn.args.kwarg.annotation)}"
-        args_parts.append(kwarg_str)
-    # Handle defaults (simplified - just show the names for the signature)
-    args = ", ".join(args_parts)
-    return f"{indent}{prefix}{kw} {fn.name}({args}){returns}: ..."
+    return f"{indent}{prefix}{kw} {fn.name}({ast.unparse(fn.args)}){returns}: ..."
 
 
 def extract_class(node):
     bases = [ast.unparse(b) for b in node.bases]
-    abstract = any(b in ABC_BASES for b in bases)
+    metaclasses = [ast.unparse(k.value) for k in node.keywords if k.arg == "metaclass"]
+    abstract = any(b in ABC_BASES for b in bases) or any(m in ABC_METACLASSES for m in metaclasses)
     lines = []
     for member in node.body:
         if not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -64,8 +45,9 @@ def extract_class(node):
         abstract = abstract or method_abstract
         lines.append(function_signature(member, "  ", "abstract " if method_abstract else ""))
     head = f"{'abstract class' if abstract else 'class'} {node.name}"
-    if bases:
-        head += f"({', '.join(bases)})"
+    parents = [*bases, *(f"metaclass={m}" for m in metaclasses)]
+    if parents:
+        head += f"({', '.join(parents)})"
     return {
         "name": node.name,
         "type": "abstract_class" if abstract else "class",
@@ -82,34 +64,51 @@ def extract_imports(tree):
         if isinstance(node, ast.Import):
             imports.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            dots = "." * node.level
-            if node.module:
-                imports.append(dots + node.module)
-            else:
-                imports.extend(dots + alias.name for alias in node.names)
+            # An imported name may be a submodule, so list it too; a plain attribute
+            # falls back to the package when the indexer resolves it.
+            base = "." * node.level + (node.module or "")
+            sep = "." if node.module else ""
+            imports.append(base)
+            imports.extend(base + sep + alias.name for alias in node.names if alias.name != "*")
         # Recursively visit child nodes to catch imports inside functions
         for child in ast.iter_child_nodes(node):
             visit(child)
 
     visit(tree)
-    return [i for i in imports if i.lstrip(".").split(".")[0] not in sys.stdlib_module_names or i.startswith(".")]
+    kept = [i for i in imports if i.lstrip(".").split(".")[0] not in sys.stdlib_module_names or i.startswith(".")]
+    return list(dict.fromkeys(kept))
+
+
+def string_elements(value):
+    return {e.value for e in value.elts if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+
+
+def declared_all(tree):
+    """Names in __all__ (plain, annotated or extended with +=), or None when not statically a list."""
+    names = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            targets = [node.target]
+        else:
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
+            continue
+        if not isinstance(node.value, (ast.List, ast.Tuple)):
+            continue
+        if isinstance(node, ast.AugAssign):
+            if names is not None:
+                names |= string_elements(node.value)
+        else:
+            names = string_elements(node.value)
+    return names
 
 
 def extract(source):
     tree = ast.parse(source)
-    exports, imports = [], []
-
-    # Check for __all__ to determine explicitly exported names
-    all_names = None
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "__all__":
-                    if isinstance(node.value, (ast.List, ast.Tuple)):
-                        all_names = set()
-                        for elt in node.value.elts:
-                            if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
-                                all_names.add(elt.value)
+    exports = []
+    all_names = declared_all(tree)
 
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
@@ -135,18 +134,16 @@ def extract(source):
                         "signature": f"{target.id} = {const_value}",
                         "description": None,
                     })
-                # Extract type aliases (assignments with type annotations)
-                elif target.annotation and not target.id.startswith("_"):
-                    type_annotation = ast.unparse(target.annotation)
-                    type_value = ast.unparse(node.value)
-                    exports.append({
-                        "name": target.id,
-                        "type": "type",
-                        "signature": f"{target.id}: {type_annotation} = {type_value}",
-                        "description": None,
-                    })
+        # PEP 695 `type X = ...` (the node exists from Python 3.12)
+        elif isinstance(node, getattr(ast, "TypeAlias", ())) and not node.name.id.startswith("_"):
+            exports.append({
+                "name": node.name.id,
+                "type": "type",
+                "signature": ast.unparse(node),
+                "description": None,
+            })
         # Extract type aliases from AnnAssign (PEP 526)
-        elif isinstance(node, ast.AnnAssign) and not node.target.id.startswith("_"):
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and not node.target.id.startswith("_"):
             type_annotation = ast.unparse(node.annotation)
             value_str = f" = {ast.unparse(node.value)}" if node.value else ""
             exports.append({
@@ -165,13 +162,15 @@ def extract(source):
 
 
 def main():
-    files = json.load(sys.stdin)
+    files = json.load(sys.stdin.buffer)  # bytes: Node sends UTF-8 whatever the locale is
     out = {}
     for path, source in files.items():
         try:
             out[path] = extract(source)
         except SyntaxError as err:
             out[path] = {"error": f"SyntaxError: {err}"}
+        except Exception as err:  # one bad file must never lose the rest of the batch
+            out[path] = {"error": f"{type(err).__name__}: {err}"}
     json.dump(out, sys.stdout)
 
 
