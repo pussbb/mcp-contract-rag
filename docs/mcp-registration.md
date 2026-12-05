@@ -115,6 +115,7 @@ The server reads configuration from `contract-rag.yaml` in the current working d
 - `server.name`: MCP server name (default: `contract-rag`)
 - `server.transport`: `stdio` or `http` (default: `stdio`)
 - `server.port`: Port for HTTP transport (default: `3000`)
+- `server.host`: Interface for HTTP transport (default: `127.0.0.1`; there is no authentication)
 - `services[]`: List of codebases to index
 
 See [`configuration.md`](./configuration.md) for all options.

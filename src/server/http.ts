@@ -6,8 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { createMcpServer } from './mcp.js';
 
 /** Create the stateful Streamable HTTP endpoint, using one MCP server per session. */
-export function createHttpMcpApp(pool: pg.Pool) {
-  const app = createMcpExpressApp();
+export function createHttpMcpApp(pool: pg.Pool, host = '127.0.0.1') {
+  const app = createMcpExpressApp({ host });
   const transports = new Map<string, StreamableHTTPServerTransport>();
 
   app.all('/mcp', async (req: Request, res: Response) => {

@@ -16,6 +16,7 @@ database:
 | `server.name` | `contract-rag` | MCP server name reported to clients |
 | `server.transport` | `stdio` | Transport: `stdio` (default) or `http` |
 | `server.port` | `3000` | Port for HTTP transport (only used when transport is `http`) |
+| `server.host` | `127.0.0.1` | Interface for HTTP transport. The endpoint has no authentication: keep it on loopback unless a trusted proxy adds auth |
 | `database.url` | local docker Postgres | connection string |
 | `database.schema` | `contract_rag` | PostgreSQL schema holding all tables. Created on first use; must be a plain identifier. Use a different schema per environment or project to share one database |
 | `database.poolSize` | `4` | pg pool size |

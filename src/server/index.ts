@@ -9,9 +9,9 @@ const pool = createPool();
 await ensureSchema(pool);
 
 if (config.server.transport === 'http') {
-  const app = createHttpMcpApp(pool);
-  const httpServer = app.listen(config.server.port, () => {
-    console.error(`${config.server.name} MCP server ready on HTTP port ${config.server.port}`);
+  const app = createHttpMcpApp(pool, config.server.host);
+  const httpServer = app.listen(config.server.port, config.server.host, () => {
+    console.error(`${config.server.name} MCP server ready on HTTP ${config.server.host}:${config.server.port}`);
   });
 
   // Graceful shutdown

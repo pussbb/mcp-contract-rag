@@ -20,6 +20,8 @@ const schema = z.object({
     transport: z.enum(['stdio', 'http']).default('stdio'),
     /** Port for HTTP transport (only used when transport is 'http'). */
     port: int.default(3000),
+    /** Interface the HTTP transport listens on. Loopback by default: the endpoint has no authentication. */
+    host: z.string().default('127.0.0.1'),
   }).prefault({}),
   database: z.object({
     url: z.string().default('postgres://postgres:postgres@localhost:5432/contract_rag'),
