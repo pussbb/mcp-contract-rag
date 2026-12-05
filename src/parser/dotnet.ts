@@ -1,13 +1,13 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { config } from '../config.js';
+import { srcPath } from '../paths.js';
 import type { Analysis } from './extract.js';
 import { runExtractor } from './external.js';
 
 const exec = promisify(execFile);
-const PROJECT_DIR = fileURLToPath(new URL('./dotnet/Extractor/', import.meta.url));
+const PROJECT_DIR = `${srcPath('parser', 'dotnet', 'Extractor')}/`;
 const DLL = `${PROJECT_DIR}out/Extractor.dll`;
 
 /** True when a source file of the extractor is newer than the built DLL. */

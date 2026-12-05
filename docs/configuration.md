@@ -29,6 +29,7 @@ database:
 | `hooks.nudge.*` | on, 3 matches | `PreToolUse` hint on Grep/Glob of an indexed symbol or file name |
 | `hooks.session.enabled` | `true` | `SessionStart` sync and per-service summary |
 | `usage.enabled` / `storeInput` | `true` / `true` | `PostToolUse` hook records tool calls in `codebase_tool_usage`; `storeInput` also keeps the arguments. Read it with `yarn usage` |
+| `sync.onToolCall` / `minIntervalMs` | `true` / `5000` | the MCP server syncs the index before answering a tool call, at most once per interval |
 | `sync.mtimePrecheck` | `true` | skip reading files whose size and mtime match the stored values |
 | `ranking.folderWeights` | utils/helpers 50, extensions/hooks 40, ... | `priority_score` bonus by case-insensitive path fragment, first match wins |
 | `ranking.inboundEdgeWeight` / `inboundEdgeCap` | `2` / `40` | bonus per importing file, and its cap |
@@ -47,5 +48,5 @@ database:
 ## What stays outside YAML
 
 - **DDL**: `database/schema.sql` is plain SQL and unqualified; the YAML `database.schema` decides which PostgreSQL schema it lands in (through the connection's `search_path`). `codebase_meta` stores a schema version, and the file, which is idempotent, is re-applied when the version in code is newer.
-- **MCP registration**: `../_.mcp.json` (how Claude Code launches the server) and `.claude/settings.json` (the `PreToolUse` hook) are Claude Code files with their own formats.
+- **MCP registration**: `../_.mcp.json` (how Claude Code launches the server) and `.claude/settings.json` (the hooks) are Claude Code files with their own formats.
 - **Which tools exist**: tool and resource names are part of the server code.

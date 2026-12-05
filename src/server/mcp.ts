@@ -1,7 +1,9 @@
 import type pg from 'pg';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { config } from '../config.js';
+import { syncAll } from '../parser/indexer.js';
 import { registerResources } from './resources.js';
+import { createSyncGate } from './sync-gate.js';
 import { registerTools } from './tools.js';
 
 // Sent to every client on connect, so agents learn this without the project skill installed.
@@ -15,9 +17,25 @@ const INSTRUCTIONS = [
   'It holds contracts, not source or call sites: Read the file once you have its path; grep only for call sites and non-indexed files. The index can trail the repo until the next sync.',
 ].join('\n');
 
+// One gate per process, shared by every session of the HTTP transport.
+let gate: (() => Promise<void>) | undefined;
+
+/** Makes every tool call wait for a (throttled) index sync first. */
+function syncBeforeTools(server: McpServer, pool: pg.Pool): void {
+  gate ??= createSyncGate(async () => void (await syncAll({ pool })), () => config.sync.minIntervalMs);
+  const ensureFresh = gate;
+  const register = server.registerTool.bind(server) as (name: string, cfg: unknown, cb: (...a: unknown[]) => unknown) => unknown;
+  (server as { registerTool: unknown }).registerTool = (name: string, cfg: unknown, cb: (...a: unknown[]) => unknown) =>
+    register(name, cfg, async (...args: unknown[]) => {
+      await ensureFresh();
+      return cb(...args);
+    });
+}
+
 /** Create an MCP server with the contract-rag tools and resources registered. */
 export function createMcpServer(pool: pg.Pool): McpServer {
   const server = new McpServer({ name: config.server.name, version: '0.1.0' }, { instructions: INSTRUCTIONS });
+  if (config.sync.onToolCall) syncBeforeTools(server, pool);
   registerTools(server, pool);
   registerResources(server, pool);
   return server;

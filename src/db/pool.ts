@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { config } from '../config.js';
+import { databasePath } from '../paths.js';
 
 /** Bump when database/schema.sql changes; the file is idempotent and re-applied on mismatch. */
 const SCHEMA_VERSION = 9;
@@ -21,7 +22,7 @@ export async function ensureSchema(pool: pg.Pool): Promise<void> {
     const { rows } = await pool.query(`SELECT value FROM codebase_meta WHERE key = 'schema_version'`);
     if (rows[0] && Number(rows[0].value) >= SCHEMA_VERSION) return;
   }
-  const ddl = await readFile(new URL('../../database/schema.sql', import.meta.url), 'utf8');
+  const ddl = await readFile(databasePath('schema.sql'), 'utf8');
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

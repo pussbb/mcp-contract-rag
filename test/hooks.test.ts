@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { formatContext, nudgeTerm } from '../src/hooks/handlers.js';
-import { installHooks } from '../src/hooks/install.js';
+import { unseen } from '../src/hooks/seen.js';
+import { installHooks, distStatus } from '../src/hooks/install.js';
 import type { Contract } from '../src/db/index.js';
 
 const project = () => mkdtempSync(path.join(tmpdir(), 'crag-proj-'));
@@ -22,11 +23,10 @@ test('install adds the hooks, keeps other settings, and is idempotent', () => {
   assert.equal(installHooks({ projectDir: dir }).changed, true);
   const once = read(file);
   assert.deepEqual(once.permissions, { allow: ['Bash(ls)'] });
-  assert.equal(once.hooks.PreToolUse.length, 3); // theirs + sync + nudge
+  assert.equal(once.hooks.PreToolUse.length, 2); // theirs + nudge (the server syncs itself)
   assert.equal(once.hooks.PreToolUse[0].hooks[0].command, 'echo mine');
-  assert.equal(once.hooks.PreToolUse[1].matcher, 'mcp__contract-rag__.*');
-  assert.equal(once.hooks.PreToolUse[2].matcher, 'Grep|Glob');
-  assert.match(once.hooks.PreToolUse[2].hooks[0].command, / hook nudge$/);
+  assert.equal(once.hooks.PreToolUse[1].matcher, 'Grep|Glob');
+  assert.match(once.hooks.PreToolUse[1].hooks[0].command, / hook nudge$/);
   assert.match(once.hooks.SessionStart[0].hooks[0].command, / hook session$/);
   assert.match(once.hooks.PostToolUse[0].hooks[0].command, / hook usage$/);
   assert.match(once.hooks.UserPromptSubmit[0].hooks[0].command, / hook context$/);
@@ -100,4 +100,32 @@ test('--allow-tools on an empty project, then uninstall, leaves no permissions b
   assert.deepEqual(read(file).permissions, { allow: ['mcp__contract-rag'] });
   installHooks({ projectDir: dir, uninstall: true });
   assert.deepEqual(read(file), {});
+});
+
+test('re-installing removes the old PreToolUse sync hook but keeps the user\'s own', () => {
+  const dir = project();
+  const file = path.join(dir, '.claude', 'settings.local.json');
+  installHooks({ projectDir: dir });
+  const old = read(file);
+  old.hooks.PreToolUse.push({ matcher: 'mcp__contract-rag__.*', hooks: [{ type: 'command', command: `${old.hooks.PreToolUse[0].hooks[0].command.replace(/ hook \w+$/, '')} hook sync` }] });
+  writeFileSync(file, JSON.stringify(old));
+  installHooks({ projectDir: dir });
+  assert.deepEqual(read(file).hooks.PreToolUse.map((g: { matcher: string }) => g.matcher), ['Grep|Glob']);
+});
+
+test('hook commands use the compiled build only when it is fresh', () => {
+  const dir = project();
+  installHooks({ projectDir: dir });
+  const cmd: string = read(path.join(dir, '.claude', 'settings.local.json')).hooks.UserPromptSubmit[0].hooks[0].command;
+  assert.equal(cmd.startsWith('node '), distStatus() === 'fresh');
+});
+
+test('unseen reports each key once per session and everything without a session id', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'crag-seen-'));
+  assert.deepEqual(unseen('s1', ['a', 'b'], dir), ['a', 'b']);
+  assert.deepEqual(unseen('s1', ['b', 'c'], dir), ['c']);
+  assert.deepEqual(unseen('s1', ['a', 'c'], dir), []);
+  assert.deepEqual(unseen('s2', ['a'], dir), ['a']); // another session starts fresh
+  assert.deepEqual(unseen(undefined, ['a'], dir), ['a']);
+  assert.deepEqual(unseen(undefined, ['a'], dir), ['a']);
 });

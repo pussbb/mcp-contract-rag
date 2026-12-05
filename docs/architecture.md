@@ -46,7 +46,7 @@ Indexes: trigram GIN on `entity_name` for case-insensitive keyword lookup, `prio
 Index state is kept aligned automatically, with no manual indexing step.
 
 1. A prompt in Claude Code leads to an MCP tool call.
-2. A `PreToolUse` hook (installed into the project's Claude Code settings by `contract-rag install-hooks`, see [`hooks.md`](./hooks.md)) runs `contract-rag hook sync`.
+2. The MCP server syncs the index itself before each tool call (throttled by `sync.minIntervalMs`); before that this was a `PreToolUse` hook running `contract-rag hook sync`, see [`hooks.md`](./hooks.md).
 3. The hook walks the workspace and compares each file's MD5 with `codebase_files`. Unchanged files are skipped.
 4. For changed files, Babel parses the AST and extracts exported interfaces. Imports are resolved through `tsconfig-paths`, and one transaction updates PostgreSQL.
 

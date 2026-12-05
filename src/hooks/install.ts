@@ -1,14 +1,30 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../config.js';
+import { repoRoot } from '../paths.js';
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const TSX = path.join(repoRoot, 'node_modules', '.bin', 'tsx');
 const CLI = path.join(repoRoot, 'src', 'cli.ts');
+const DIST_CLI = path.join(repoRoot, 'dist', 'cli.js');
+
+const newestMtime = (dir: string): number =>
+  readdirSync(dir, { withFileTypes: true }).reduce((max, e) => {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) return e.name === 'dotnet' || e.name === 'python' ? max : Math.max(max, newestMtime(p));
+    return e.name.endsWith('.ts') ? Math.max(max, statSync(p).mtimeMs) : max;
+  }, 0);
+
+/** `missing`: no `yarn build` yet; `stale`: a source file is newer than dist/cli.js; `fresh`: safe to run. */
+export function distStatus(): 'missing' | 'stale' | 'fresh' {
+  if (!existsSync(DIST_CLI)) return 'missing';
+  return newestMtime(path.join(repoRoot, 'src')) > statSync(DIST_CLI).mtimeMs ? 'stale' : 'fresh';
+}
+
+/** The compiled build starts ~10x faster than tsx, so hooks and the server use it when it is current. */
+const runner = (): string => (distStatus() === 'fresh' ? `node ${quote(DIST_CLI)}` : `${quote(TSX)} ${quote(CLI)}`);
 
 const quote = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
-const command = (hook: string) => `${quote(TSX)} ${quote(CLI)} hook ${hook}`;
+const command = (hook: string) => `${runner()} hook ${hook}`;
 
 interface HookGroup {
   matcher?: string;
@@ -23,14 +39,13 @@ const MCP_MATCHER = 'mcp__contract-rag__.*';
 
 /** Hooks this project provides: which event, which tools, which `contract-rag hook` handler. */
 export const HOOKS: { event: string; matcher?: string; hook: string; timeout: number }[] = [
-  { event: 'PreToolUse', matcher: MCP_MATCHER, hook: 'sync', timeout: 15 },
   { event: 'PostToolUse', matcher: MCP_MATCHER, hook: 'usage', timeout: 10 },
   { event: 'PreToolUse', matcher: 'Grep|Glob', hook: 'nudge', timeout: 5 },
   { event: 'UserPromptSubmit', hook: 'context', timeout: 10 },
   { event: 'SessionStart', hook: 'session', timeout: 30 },
 ];
 
-const isOurs = (cmd: string) => cmd.includes(CLI) && / hook \w+$/.test(cmd);
+const isOurs = (cmd: string) => (cmd.includes(CLI) || cmd.includes(DIST_CLI)) && / hook \w+$/.test(cmd);
 
 export interface InstallOptions {
   projectDir: string;
@@ -92,7 +107,7 @@ export function installHooks({ projectDir, shared = false, uninstall = false, al
 
 /** Shell command that registers the MCP server with Claude Code for a project. */
 export function mcpAddCommand(): string {
-  return `claude mcp add contract-rag -- ${quote(TSX)} ${quote(CLI)} serve`;
+  return `claude mcp add contract-rag -- ${runner()} serve`;
 }
 
 export const SKILL_TEMPLATE = path.join(repoRoot, 'templates', 'skill', 'SKILL.md');

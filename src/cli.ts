@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { mcpAddCommand, installHooks, installSkill, HOOKS } from './hooks/install.js';
+import { mcpAddCommand, installHooks, installSkill, distStatus, HOOKS } from './hooks/install.js';
 import { runHook } from './hooks/run.js';
 
 const [command, ...args] = process.argv.slice(2);
@@ -42,6 +42,7 @@ switch (command) {
     console.log(`${uninstall ? 'Removed hooks from' : changed ? 'Installed hooks in' : 'Hooks already up to date in'} ${file}`);
     if (!uninstall) {
       for (const h of HOOKS) console.log(`  ${h.event}${h.matcher ? ` (${h.matcher})` : ''} -> hook ${h.hook}`);
+      if (distStatus() !== 'fresh') console.log(`\nNote: dist/ is ${distStatus()}, so hooks run through tsx (~0.5 s each). Run \`yarn build\` and re-run install-hooks to use the compiled build.`);
       console.log(`\nRegister the MCP server for that project (once):\n  cd ${projectDir} && ${mcpAddCommand()}`);
     }
     break;

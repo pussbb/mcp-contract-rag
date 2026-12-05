@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type pg from 'pg';
+import { srcPath } from '../paths.js';
 import { config, languageOf, SOURCE_EXTENSIONS, type Language, type ServiceConfig } from '../config.js';
 import {
   createPool, deleteFiles, deleteService, deleteAll, ensureSchema, inSyncTransaction, loadStoredFiles, recomputePriority,
@@ -16,7 +17,7 @@ import { analyzeSource, type Analysis } from './extract.js';
 import { createResolver, externalPackage, type Resolver } from './resolve.js';
 import { crawlDocs, extractDocs, getChangedDocPaths } from './docs.js';
 
-const PY_EXTRACTOR = fileURLToPath(new URL('./python/extract.py', import.meta.url));
+const PY_EXTRACTOR = srcPath('parser', 'python', 'extract.py');
 
 // Maps languages to their package ecosystems for dependency tracking
 const ECOSYSTEM: Record<Language, string> = { typescript: 'npm', python: 'pypi', csharp: 'nuget' };

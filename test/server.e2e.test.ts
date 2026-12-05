@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -19,6 +19,8 @@ const dbUp = await admin.query('SELECT 1').then(() => true, () => false);
 
 let client: Client;
 let configFile = '';
+const liveDir = mkdtempSync(path.join(tmpdir(), 'crag-live-'));
+const docsDir = mkdtempSync(path.join(tmpdir(), 'crag-docs-'));
 const call = async (name: string, args: Record<string, unknown>) => {
   const res = await client.callTool({ name, arguments: args });
   const text = (res.content as { text: string }[])[0]!.text;
@@ -29,6 +31,12 @@ const call = async (name: string, args: Record<string, unknown>) => {
 before(async () => {
   if (!dbUp) return;
   await admin.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+  writeFileSync(path.join(liveDir, 'a.py'), 'def first_helper():\n    return 1\n');
+  mkdirSync(path.join(liveDir, 'docs'));
+  writeFileSync(path.join(liveDir, 'docs', 'authentication.md'), 'Authentication auth login token.');
+  writeFileSync(path.join(docsDir, 'a.py'), 'def docs_helper():\n    return 3\n');
+  mkdirSync(path.join(docsDir, 'docs'));
+  writeFileSync(path.join(docsDir, 'docs', 'security.md'), 'Authentication auth login token validation.');
   configFile = path.join(mkdtempSync(path.join(tmpdir(), 'crag-e2e-')), 'contract-rag.yaml');
   writeFileSync(configFile, `
 database:
@@ -36,18 +44,16 @@ database:
   schema: ${SCHEMA}
 triage:
   enabled: false
+sync:
+  minIntervalMs: 0
 services:
   - { name: py-fixture, root: ${path.join(repo, 'test/fixtures/py-service')} }
   - { name: cs-fixture, root: ${path.join(repo, 'test/fixtures/cs-service')} }
+  - { name: live-fixture, root: ${liveDir} }
+  - { name: docs-fixture, root: ${docsDir} }
 `);
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
   execFileSync('yarn', ['--silent', 'index'], { cwd: repo, env, stdio: 'ignore' });
-  await admin.query(
-    `INSERT INTO ${SCHEMA}.codebase_docs (service_name, file_path, file_name, content_hash, content, language)
-     VALUES
-       ('cs-fixture', 'docs/authentication.md', 'authentication.md', 'hash-cs', 'Authentication auth login token.', 'markdown'),
-       ('py-fixture', 'docs/security.md', 'security.md', 'hash-py', 'Authentication auth login token validation.', 'markdown')`,
-  );
   client = new Client({ name: 'e2e', version: '0' });
   await client.connect(new StdioClientTransport({ command: 'yarn', args: ['--silent', 'start'], cwd: repo, env }));
 });
@@ -110,10 +116,17 @@ test('find_symbol lists the first importers inline', opts, async () => {
   assert.ok(!('description' in r[0]) || r[0].description); // empty descriptions are dropped
 });
 
+test('the server syncs the index itself before answering a tool call', opts, async () => {
+  assert.equal((await call('find_symbol', { name: 'second_helper' })).length, 0);
+  writeFileSync(path.join(liveDir, 'b.py'), 'def second_helper():\n    return 2\n');
+  const r = await call('find_symbol', { name: 'second_helper' });
+  assert.deepEqual(r.map((c: { service: string }) => c.service), ['live-fixture']);
+});
+
 test('list_services reports file and export counts per service', opts, async () => {
   const r = await call('list_services', {});
   const names = r.map((s: { service: string }) => s.service);
-  assert.deepEqual(names, ['cs-fixture', 'py-fixture']);
+  assert.deepEqual(names, ['cs-fixture', 'docs-fixture', 'live-fixture', 'py-fixture']);
   assert.ok(r.every((s: { files: number; exports: number }) => s.files > 0 && s.exports > 0));
 });
 
@@ -198,15 +211,15 @@ test('find_dead_code returns exports with zero or low usage', opts, async () => 
 
 test('search_documents supports keyword search across services and within one service', opts, async () => {
   const all = await call('search_documents', { query: 'authentication' });
-  assert.deepEqual(all.results.map((r: { service: string }) => r.service).sort(), ['cs-fixture', 'py-fixture']);
+  assert.deepEqual(all.results.map((r: { service: string }) => r.service).sort(), ['docs-fixture', 'live-fixture']);
 
   const terms = await call('search_documents', { query: 'auth login token' });
-  assert.deepEqual(terms.results.map((r: { service: string }) => r.service).sort(), ['cs-fixture', 'py-fixture']);
+  assert.deepEqual(terms.results.map((r: { service: string }) => r.service).sort(), ['docs-fixture', 'live-fixture']);
 
   assert.ok(all.results.every((r: { snippet: string; content?: string }) => r.snippet.includes('<b>') && r.content === undefined)); // snippets, never full text
 
-  const one = await call('search_documents', { query: 'authentication', service: 'cs-fixture' });
-  assert.deepEqual(one.results.map((r: { service: string }) => r.service), ['cs-fixture']);
+  const one = await call('search_documents', { query: 'authentication', service: 'live-fixture' });
+  assert.deepEqual(one.results.map((r: { service: string }) => r.service), ['live-fixture']);
 });
 
 test('resources: high-priority and per-service template', opts, async () => {

@@ -84,6 +84,10 @@ const schema = z.object({
   sync: z.object({
     /** Skip reading a file when size and mtime match the stored values. */
     mtimePrecheck: bool.default(true),
+    /** The MCP server syncs the index itself before answering a tool call (no PreToolUse hook needed). */
+    onToolCall: bool.default(true),
+    /** Skip that sync when one finished less than this many ms ago. */
+    minIntervalMs: int.default(5000),
   }).prefault({}),
   ranking: z.object({
     inboundEdgeWeight: int.default(2),

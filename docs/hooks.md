@@ -23,7 +23,6 @@ The project needs a database (`database.url`) and, optionally, its own `contract
 | `SessionStart` | all sources | `hook session` | Syncs the index once and adds one line per service (files, exports) to the context, so agents know the valid `service` names without calling `list_services` |
 | `PreToolUse` | `Grep\|Glob` | `hook nudge` | When the pattern is an exact indexed symbol (Grep) or part of an indexed file name (Glob), adds a hint naming the matches and the index tool to use. It never blocks the call; silent for regexes, content searches and unknown names |
 | `UserPromptSubmit` | all prompts | `hook context` | Looks the prompt up in the index and adds the best matching contracts (name, kind, location, one-line signature, summary) to Claude's context **before** it starts, so it reuses existing code without having to think of calling the MCP tool. Silent when nothing matches well enough |
-| `PreToolUse` | `mcp__contract-rag__.*` | `hook sync` | Brings the index up to date (size/mtime pre-check, then MD5) right before a contract-rag tool reads it |
 | `PostToolUse` | `mcp__contract-rag__.*` | `hook usage` | Records the call in `codebase_tool_usage`; `contract-rag usage` summarizes it |
 
 ### The context hook
@@ -33,6 +32,12 @@ The project needs a database (`database.url`) and, optionally, its own `contract
 - **Not synced first.** It reads the index as it is; the sync happens at the next contract-rag tool call. Run `contract-rag index` (or let a tool call do it) after large changes.
 - **Output.** `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}` on stdout, which Claude Code adds to the prompt context.
 
+### Sync, speed and repeats
+
+- **The server syncs itself.** Before each tool call the MCP server brings the index up to date (size/mtime pre-check, then MD5), at most once per `sync.minIntervalMs` (5 s) and with concurrent calls sharing one run. The old `PreToolUse` sync hook is therefore no longer installed; re-running `install-hooks` removes it from a project. `contract-rag hook sync` still exists for manual use, and `sync.onToolCall: false` turns the in-server sync off.
+- **Compiled build.** Through `yarn` and `tsx` every hook costs about 0.5 s; `node dist/cli.js` about 0.1 s. Run `yarn build` once (and after pulling changes), then re-run `install-hooks` / `claude mcp add`: they use `dist/` only while it is newer than every source file, and otherwise fall back to tsx and print a note.
+- **No repeats.** `nudge` and `context` remember what they showed in a session (a small file under the OS temp dir) and stay silent about the same symbol, file or contract again.
+
 ### Nudge and session hooks
 
 - `hooks.nudge.enabled` / `limit` and `hooks.session.enabled` switch them off or cap the listed matches. Both use plain index lookups (no LLM) and stay silent on any error.
@@ -41,7 +46,7 @@ The project needs a database (`database.url`) and, optionally, its own `contract
 
 ### Safety
 
-Every handler catches all errors, writes them to stderr and exits 0, so a down database or a missing extractor never blocks a prompt or a tool call. The sync hook has a 15 s timeout; build the C# extractor ahead of time (`yarn build:dotnet`) so the first sync is not slow.
+Every handler catches all errors, writes them to stderr and exits 0, so a down database or a missing extractor never blocks a prompt or a tool call. Build the C# extractor ahead of time (`yarn build:dotnet`) so the first sync is not slow.
 
 ## Settings
 
