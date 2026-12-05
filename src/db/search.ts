@@ -16,12 +16,38 @@ export interface Contract {
 const STOPWORDS = new Set([
   'the', 'for', 'and', 'with', 'from', 'that', 'this', 'into', 'how', 'use', 'add', 'fix', 'make', 'create',
   'update', 'change', 'implement', 'need', 'want', 'please', 'should', 'would', 'could', 'can', 'you', 'our',
-  'are', 'was', 'not', 'new', 'code', 'file', 'files', 'function', 'when', 'what', 'why', 'where', 'there',
+  'are', 'was', 'not', 'new', 'when', 'what', 'why', 'where', 'there',
+  'is', 'to', 'of', 'in', 'on', 'at', 'by', 'an', 'or', 'it', 'do', 'we', 'my', 'me', 'be', 'as', 'if', 'so',
 ]);
 
+const MAX_TOKENS = 8;
+
+/** Splits camelCase / PascalCase / snake_case / kebab-case words into lowercase parts. */
+const splitIdentifier = (word: string): string[] =>
+  word
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+
+/** Query words broken into identifier parts: `getUserById` -> get, user, id. Parts of 2+ chars, stopwords dropped. */
 export function tokenize(query: string): string[] {
-  const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3 && !STOPWORDS.has(t));
-  return [...new Set(tokens)].slice(0, 8);
+  const parts = query.split(/\s+/).flatMap(splitIdentifier).filter((t) => t.length >= 2 && !STOPWORDS.has(t));
+  return [...new Set(parts)].slice(0, MAX_TOKENS);
+}
+
+/**
+ * Whole identifiers in the query (`getUserById`, `get_user_by_id`), normalized to lowercase without
+ * separators, so they can be compared with a normalized entity name. Plain words are not identifiers.
+ */
+export function identifiers(query: string): string[] {
+  const out = query
+    .split(/[^A-Za-z0-9_-]+/)
+    .filter((w) => splitIdentifier(w).length > 1)
+    .map((w) => w.toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .filter((w) => w.length >= 4);
+  return [...new Set(out)].slice(0, MAX_TOKENS);
 }
 
 const escapeLikePattern = (s: string) => s.replace(/[\\%_]/g, '\\$&');
@@ -33,24 +59,45 @@ const SELECT = `
 
 const FROM = `FROM codebase_exports e JOIN codebase_files f ON f.service_name = e.service_name AND f.file_path = e.file_path`;
 
-/** Builds the relevance scoring clause for each token. */
-function buildRelevanceClause(tokens: string[], params: (string | number)[]): string {
-  const parts = tokens.map((t) => {
-    params.push(`%${escapeLikePattern(t)}%`);
-    const n = `$${params.length}`;
-    return `(CASE WHEN entity_name ILIKE ${n} THEN 3 ELSE 0 END
-           + CASE WHEN description ILIKE ${n} THEN 1 ELSE 0 END
-           + CASE WHEN signature ILIKE ${n} THEN 1 ELSE 0 END)`;
+const NORMALIZED_NAME = `replace(lower(entity_name), '_', '')`;
+
+/**
+ * Builds the relevance score. Per token: 6 for an exact name, 4 for a name prefix, 3 for a name
+ * substring, +1 each for description and signature (so 3 still means "a word is in the name").
+ * A whole identifier from the query equal to the name scores 12, a prefix of it 6. When a query has
+ * several tokens and every one matches somewhere, +3 rewards covering the whole question.
+ */
+function buildRelevanceClause(tokens: string[], ids: string[], params: (string | number)[]): string {
+  const push = (v: string) => `$${params.push(v)}`;
+  const perToken = tokens.map((t) => {
+    const sub = push(`%${escapeLikePattern(t)}%`);
+    const prefix = push(`${escapeLikePattern(t)}%`);
+    const exact = push(t);
+    return {
+      score: `(CASE WHEN lower(entity_name) = ${exact} THEN 6 WHEN entity_name ILIKE ${prefix} THEN 4 WHEN entity_name ILIKE ${sub} THEN 3 ELSE 0 END
+             + CASE WHEN description ILIKE ${sub} THEN 1 ELSE 0 END
+             + CASE WHEN signature ILIKE ${sub} THEN 1 ELSE 0 END)`,
+      hit: `(entity_name ILIKE ${sub} OR description ILIKE ${sub} OR signature ILIKE ${sub})::int`,
+    };
   });
+  const idScores = ids.map((id) => {
+    const exact = push(id);
+    const prefix = push(`${escapeLikePattern(id)}%`);
+    return `(CASE WHEN ${NORMALIZED_NAME} = ${exact} THEN 12 WHEN ${NORMALIZED_NAME} LIKE ${prefix} THEN 6 ELSE 0 END)`;
+  });
+  const parts = [...perToken.map((p) => p.score), ...idScores];
+  if (tokens.length > 1) {
+    parts.push(`(CASE WHEN ${perToken.map((p) => p.hit).join(' + ')} = ${tokens.length} THEN 3 ELSE 0 END)`);
+  }
   return parts.join(' + ');
 }
 
-/** Tier 1: keyword match over names, descriptions and signatures, boosted by priority_score. */
+/** Tier 1: keyword match (identifier-aware) over names, descriptions and signatures, boosted by priority_score. */
 export async function searchExports(pool: pg.Pool, query: string, limit: number, service?: string, minRelevance = 1): Promise<Contract[]> {
   const tokens = tokenize(query);
   if (!tokens.length) return [];
   const params: (string | number)[] = [];
-  const relevanceClause = buildRelevanceClause(tokens, params);
+  const relevanceClause = buildRelevanceClause(tokens, identifiers(query), params);
 
   let where = '';
   if (service) {
@@ -204,7 +251,7 @@ export async function searchByType(pool: pg.Pool, type: string, query?: string, 
     where += ` AND e.service_name = $${params.length}`;
   }
   const tokens = query ? tokenize(query) : [];
-  const relevance = tokens.length ? buildRelevanceClause(tokens, params) : '0';
+  const relevance = tokens.length ? buildRelevanceClause(tokens, identifiers(query!), params) : '0';
   params.push(limit);
   const { rows } = await pool.query(
     `SELECT * FROM (${SELECT}, ${relevance} AS relevance ${FROM} ${where}) s
