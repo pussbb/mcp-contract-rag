@@ -112,17 +112,27 @@ export function mcpAddCommand(): string {
 
 export const SKILL_TEMPLATE = path.join(repoRoot, 'templates', 'skill', 'SKILL.md');
 
-/**
- * Writes the contract-rag skill into a project's `.claude/skills/contract-rag/`, filling in the
- * service names from the project's `contract-rag.yaml` (or the folder name when there is none).
- */
-export function installSkill(projectDir: string): { file: string; changed: boolean } {
+const skillFile = (projectDir: string) => path.join(projectDir, '.claude', 'skills', 'contract-rag', 'SKILL.md');
+
+/** The skill text for a project: the template with the service names from its `contract-rag.yaml` (or the folder name when there is none). */
+function renderSkill(projectDir: string): string {
   const cfgFile = path.join(projectDir, 'contract-rag.yaml');
-  const services = loadConfig(cfgFile).services.map((s) => s.name);
   // Without a config file loadConfig names the single service after process.cwd(); use the project instead.
-  const names = existsSync(cfgFile) ? services : [path.basename(projectDir)];
-  const text = readFileSync(SKILL_TEMPLATE, 'utf8').replace('{{SERVICES}}', names.map((n) => `- \`${n}\``).join('\n'));
-  const file = path.join(projectDir, '.claude', 'skills', 'contract-rag', 'SKILL.md');
+  const names = existsSync(cfgFile) ? loadConfig(cfgFile).services.map((s) => s.name) : [path.basename(projectDir)];
+  return readFileSync(SKILL_TEMPLATE, 'utf8').replace('{{SERVICES}}', names.map((n) => `- \`${n}\``).join('\n'));
+}
+
+/** `missing`: not installed; `stale`: differs from what `install-skill` would write now; `current`: identical. */
+export function skillStatus(projectDir: string): 'missing' | 'stale' | 'current' {
+  const file = skillFile(projectDir);
+  if (!existsSync(file)) return 'missing';
+  return readFileSync(file, 'utf8') === renderSkill(projectDir) ? 'current' : 'stale';
+}
+
+/** Writes the contract-rag skill into a project's `.claude/skills/contract-rag/`. */
+export function installSkill(projectDir: string): { file: string; changed: boolean } {
+  const text = renderSkill(projectDir);
+  const file = skillFile(projectDir);
   const changed = !existsSync(file) || readFileSync(file, 'utf8') !== text;
   if (changed) {
     mkdirSync(path.dirname(file), { recursive: true });

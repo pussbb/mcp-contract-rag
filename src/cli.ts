@@ -4,6 +4,11 @@ import { runHook } from './hooks/run.js';
 
 const [command, ...args] = process.argv.slice(2);
 
+// Hooks and the server run from dist/ when it is current; warn when a pull left it behind the sources.
+if (import.meta.url.includes('/dist/') && distStatus() === 'stale') {
+  console.error('[contract-rag] dist/ is older than src/: run `yarn build` (and re-run install-hooks) to pick up the latest changes.');
+}
+
 const HELP = `contract-rag <command>
 
   serve                          run the MCP server on stdio

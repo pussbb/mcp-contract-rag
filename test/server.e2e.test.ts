@@ -34,7 +34,7 @@ before(async () => {
   writeFileSync(path.join(liveDir, 'a.py'), 'def first_helper():\n    return 1\n');
   mkdirSync(path.join(liveDir, 'docs'));
   writeFileSync(path.join(liveDir, 'docs', 'authentication.md'), 'Authentication auth login token.');
-  writeFileSync(path.join(docsDir, 'a.py'), 'def docs_helper():\n    return 3\n');
+  writeFileSync(path.join(docsDir, 'a.py'), 'def z_helper():\n    return 3\n');
   mkdirSync(path.join(docsDir, 'docs'));
   writeFileSync(path.join(docsDir, 'docs', 'security.md'), 'Authentication auth login token validation.');
   configFile = path.join(mkdtempSync(path.join(tmpdir(), 'crag-e2e-')), 'contract-rag.yaml');
@@ -46,6 +46,8 @@ triage:
   enabled: false
 sync:
   minIntervalMs: 0
+search:
+  tier1Limit: 2
 services:
   - { name: py-fixture, root: ${path.join(repo, 'test/fixtures/py-service')} }
   - { name: cs-fixture, root: ${path.join(repo, 'test/fixtures/cs-service')} }
@@ -121,6 +123,14 @@ test('the server syncs the index itself before answering a tool call', opts, asy
   writeFileSync(path.join(liveDir, 'b.py'), 'def second_helper():\n    return 2\n');
   const r = await call('find_symbol', { name: 'second_helper' });
   assert.deepEqual(r.map((c: { service: string }) => c.service), ['live-fixture']);
+});
+
+test('a small service keeps its best match when a larger one outscores it', opts, async () => {
+  // live-fixture has first_helper and second_helper, docs-fixture only z_helper; the limit is 2.
+  const r = await call('match_internal_utilities', { query: 'helper' });
+  assert.deepEqual(r.contracts.map((c: { name: string }) => c.name).sort(), ['first_helper', 'z_helper']);
+  const scoped = await call('match_internal_utilities', { query: 'helper', service: 'live-fixture' });
+  assert.deepEqual(scoped.contracts.map((c: { name: string }) => c.name).sort(), ['first_helper', 'second_helper']);
 });
 
 test('list_services reports file and export counts per service', opts, async () => {
@@ -273,6 +283,14 @@ test('SessionStart hook summarizes the indexed services', opts, async () => {
   const out = JSON.parse(execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'session'], { cwd: repo, env, input: '{}' }).toString());
   assert.equal(out.hookSpecificOutput.hookEventName, 'SessionStart');
   assert.match(out.hookSpecificOutput.additionalContext, /- cs-fixture: \d+ files, \d+ exports/);
+  assert.equal(out.systemMessage, undefined);
+
+  // A project whose installed skill differs from the template gets a notice for the user.
+  const project = mkdtempSync(path.join(tmpdir(), 'crag-skill-'));
+  mkdirSync(path.join(project, '.claude', 'skills', 'contract-rag'), { recursive: true });
+  writeFileSync(path.join(project, '.claude', 'skills', 'contract-rag', 'SKILL.md'), 'old skill');
+  const stale = JSON.parse(execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'session'], { cwd: repo, env, input: JSON.stringify({ cwd: project }) }).toString());
+  assert.match(stale.systemMessage, /outdated/);
 });
 
 test('PostToolUse hook records contract-rag calls only', opts, async () => {

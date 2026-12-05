@@ -36,6 +36,7 @@ The project needs a database (`database.url`) and, optionally, its own `contract
 
 - **The server syncs itself.** Before each tool call the MCP server brings the index up to date (size/mtime pre-check, then MD5), at most once per `sync.minIntervalMs` (5 s) and with concurrent calls sharing one run. The old `PreToolUse` sync hook is therefore no longer installed; re-running `install-hooks` removes it from a project. `contract-rag hook sync` still exists for manual use, and `sync.onToolCall: false` turns the in-server sync off.
 - **Compiled build.** Through `yarn` and `tsx` every hook costs about 0.5 s; `node dist/cli.js` about 0.1 s. Run `yarn build` once (and after pulling changes), then re-run `install-hooks` / `claude mcp add`: they use `dist/` only while it is newer than every source file, and otherwise fall back to tsx and print a note.
+- **Stale checks.** `node dist/cli.js` prints a warning to stderr when `dist/` is older than `src/` (run `yarn build`; `yarn install` also builds, via `prepare`). The `SessionStart` hook shows the user a notice when the project's installed skill differs from the template, so a changed template reaches projects after the next `install-skill`.
 - **No repeats.** `nudge` and `context` remember what they showed in a session (a small file under the OS temp dir) and stay silent about the same symbol, file or contract again.
 
 ### Nudge and session hooks

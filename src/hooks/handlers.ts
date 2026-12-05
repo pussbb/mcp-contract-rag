@@ -2,11 +2,13 @@ import { config } from '../config.js';
 import { createPool, ensureSchema, findFiles, listServiceSummaries, recordToolUsage, searchExports, streamSymbols, type Contract } from '../db/index.js';
 import { syncAll } from '../parser/indexer.js';
 import { unseen } from './seen.js';
+import { skillStatus } from './install.js';
 
 /** Hook input as sent by Claude Code on stdin (only the fields used here). */
 export interface HookEvent {
   hook_event_name?: string;
   session_id?: string;
+  cwd?: string;
   prompt?: string;
   tool_name?: string;
   tool_input?: unknown;
@@ -133,19 +135,38 @@ export async function nudgeHook(event: HookEvent): Promise<string | null> {
   }
 }
 
-/** SessionStart: bring the index up to date, then describe it in a few lines. Null when nothing is indexed. */
-export async function sessionHook(): Promise<string | null> {
-  if (!config.hooks.session.enabled) return null;
+/** What the SessionStart hook says: `context` goes to the model, `notice` is shown to the user. */
+export interface SessionOutput {
+  context: string | null;
+  notice: string | null;
+}
+
+/**
+ * SessionStart: bring the index up to date, then describe it in a few lines. When the project has an
+ * installed contract-rag skill that no longer matches the template, tell the user to re-install it.
+ */
+export async function sessionHook(event: HookEvent = {}): Promise<SessionOutput> {
+  if (!config.hooks.session.enabled) return { context: null, notice: null };
   await syncHook();
+  let notice: string | null = null;
+  try {
+    if (event.cwd && skillStatus(event.cwd) === 'stale') {
+      notice = `contract-rag: the skill in ${event.cwd}/.claude/skills is outdated. Run \`yarn install-skill ${event.cwd}\` in the contract-rag checkout (and install-hooks) to update it.`;
+    }
+  } catch {
+    // an unreadable project config must not hide the index summary
+  }
   const pool = createPool();
   try {
     await ensureSchema(pool);
     const services = await listServiceSummaries(pool);
-    if (!services.length) return null;
-    return [
-      'contract-rag index (use its MCP tools instead of grep/find for symbols, files and importers; `service` is the name below):',
-      ...services.map((s) => `- ${s.service}: ${s.files} files, ${s.exports} exports`),
-    ].join('\n');
+    const context = services.length
+      ? [
+          'contract-rag index (use its MCP tools instead of grep/find for symbols, files and importers; `service` is the name below):',
+          ...services.map((s) => `- ${s.service}: ${s.files} files, ${s.exports} exports`),
+        ].join('\n')
+      : null;
+    return { context, notice };
   } finally {
     await pool.end();
   }

@@ -10,6 +10,7 @@
     "start": "tsx src/cli.ts serve",
     "typecheck": "tsc",
     "build": "tsc -p tsconfig.build.json",
+    "prepare": "yarn build",
     "test": "tsx --test test/*.test.ts",
     "db:up": "docker compose up -d postgres",
     "usage": "tsx src/cli.ts usage",

@@ -38,6 +38,9 @@ const schema = z.object({
     keep: int.default(3),
   }).prefault({}),
   search: z.object({
+    /** Across services, each service's best `perServiceMin` matches (relevance >= `perServiceMinRelevance`) are kept even when other services outscore them. 0 disables. */
+    perServiceMin: int.default(1),
+    perServiceMinRelevance: int.default(3),
     /** Rows fetched from PostgreSQL before triage. */
     tier1Limit: int.default(12),
     /** Per keyword search, rows kept from each candidate source (full-text rank, name match) for scoring. */

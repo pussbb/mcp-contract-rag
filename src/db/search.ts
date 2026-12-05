@@ -124,6 +124,11 @@ interface RankedQuery {
   limit: string;
   /** Optional CTE (`name AS (...)`) the `where` clause may refer to. */
   cte?: string;
+  /**
+   * Keep each service's best `min` rows with relevance >= `minRelevance` ahead of the global order,
+   * so a large service cannot crowd a small one out of the limit. Needs `service_name` in the inner select.
+   */
+  perService?: { min: number; minRelevance: number };
 }
 
 /**
@@ -131,13 +136,19 @@ interface RankedQuery {
  * columns. Sorting full rows (signature, description) for every candidate spills to disk on large
  * indexes; and the `usedBy` subquery only runs for the rows that survive the limit.
  */
-function rankedSql({ relevance, textRank, where, minRelevance, limit, cte }: RankedQuery): string {
+function rankedSql({ relevance, textRank, where, minRelevance, limit, cte, perService }: RankedQuery): string {
+  const order = 'relevance * 10 + priority_score DESC, text_rank DESC, entity_name';
+  // Both numbers come from the zod-validated config (integers), so they are safe to inline.
+  const guaranteed = perService && perService.min > 0
+    ? `(svc_rank <= ${Math.trunc(perService.min)} AND relevance >= ${Math.trunc(perService.minRelevance)}) DESC, `
+    : '';
   return `WITH ${cte ? `${cte},` : ''} top AS (
       SELECT id, relevance, priority_score, entity_name, text_rank
-        FROM (SELECT e.id, e.priority_score, e.entity_name, ${relevance} AS relevance, ${textRank} AS text_rank
-                FROM codebase_exports e ${where}) r
-       ${minRelevance ? `WHERE ${minRelevance}` : ''}
-       ORDER BY relevance * 10 + priority_score DESC, text_rank DESC, entity_name
+        FROM (SELECT r.*, row_number() OVER (PARTITION BY service_name ORDER BY ${order}) AS svc_rank
+                FROM (SELECT e.id, e.service_name, e.priority_score, e.entity_name, ${relevance} AS relevance, ${textRank} AS text_rank
+                        FROM codebase_exports e ${where}) r
+               ${minRelevance ? `WHERE ${minRelevance}` : ''}) q
+       ORDER BY ${guaranteed}${order}
        LIMIT ${limit})
     SELECT * FROM (${SELECT}, t.relevance, t.text_rank ${FROM} JOIN top t ON t.id = e.id) s
      ORDER BY relevance * 10 + priority_score DESC, text_rank DESC, name`;
@@ -174,6 +185,7 @@ export async function searchExports(pool: pg.Pool, query: string, limit: number,
       where: 'WHERE e.id IN (SELECT id FROM cand)',
       minRelevance: `relevance >= $${params.length - 1}`,
       limit: `$${params.length}`,
+      perService: service ? undefined : { min: config.search.perServiceMin, minRelevance: config.search.perServiceMinRelevance },
     }),
     params,
   );

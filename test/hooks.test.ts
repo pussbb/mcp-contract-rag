@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { formatContext, nudgeTerm } from '../src/hooks/handlers.js';
 import { unseen } from '../src/hooks/seen.js';
-import { installHooks, distStatus } from '../src/hooks/install.js';
+import { installHooks, installSkill, skillStatus, distStatus } from '../src/hooks/install.js';
 import type { Contract } from '../src/db/index.js';
 
 const project = () => mkdtempSync(path.join(tmpdir(), 'crag-proj-'));
@@ -128,4 +128,15 @@ test('unseen reports each key once per session and everything without a session 
   assert.deepEqual(unseen('s2', ['a'], dir), ['a']); // another session starts fresh
   assert.deepEqual(unseen(undefined, ['a'], dir), ['a']);
   assert.deepEqual(unseen(undefined, ['a'], dir), ['a']);
+});
+
+test('skillStatus is missing, then current after install-skill, then stale when the file differs', () => {
+  const dir = project();
+  assert.equal(skillStatus(dir), 'missing');
+  installSkill(dir);
+  assert.equal(skillStatus(dir), 'current');
+  writeFileSync(path.join(dir, '.claude', 'skills', 'contract-rag', 'SKILL.md'), 'edited');
+  assert.equal(skillStatus(dir), 'stale');
+  assert.equal(installSkill(dir).changed, true);
+  assert.equal(skillStatus(dir), 'current');
 });

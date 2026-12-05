@@ -39,10 +39,12 @@ export async function runHook(name: string | undefined): Promise<void> {
         break;
       }
       case 'session': {
-        await readEvent();
-        const additionalContext = await sessionHook();
-        if (additionalContext) {
-          process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext } }));
+        const { context, notice } = await sessionHook(await readEvent());
+        if (context || notice) {
+          process.stdout.write(JSON.stringify({
+            ...(notice ? { systemMessage: notice } : {}),
+            ...(context ? { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: context } } : {}),
+          }));
         }
         break;
       }
