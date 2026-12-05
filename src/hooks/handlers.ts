@@ -64,7 +64,7 @@ export async function contextHook(event: HookEvent): Promise<string | null> {
   if (!enabled || prompt.length < minPromptChars || prompt.startsWith('/')) return null;
   const pool = createPool();
   try {
-    await ensureSchema(pool);
+    // No ensureSchema here: this runs on every prompt, and a missing schema just means "nothing indexed" (the hook swallows the error).
     const contracts = await searchExports(pool, prompt, limit, undefined, minRelevance);
     return contracts.length ? formatContext(contracts, maxChars) : null;
   } finally {
@@ -95,6 +95,12 @@ export function nudgeTerm(toolName: string | undefined, input: unknown): NudgeTe
   return null;
 }
 
+/** Counts a shown nudge as `hook:nudge` in the usage table, so `contract-rag usage` compares hints with index tool calls. */
+async function recordNudge(pool: ReturnType<typeof createPool>, event: HookEvent, target: NudgeTerm): Promise<void> {
+  if (!config.usage.enabled) return;
+  await recordToolUsage(pool, { tool: 'hook:nudge', sessionId: event.session_id, input: config.usage.storeInput ? { tool: event.tool_name, ...target } : undefined }).catch(() => undefined);
+}
+
 /**
  * PreToolUse on Grep/Glob: when the pattern is a symbol or file name that the index knows, return a
  * hint naming the matches, so the agent uses the index tools instead. Null when there is nothing to say.
@@ -105,16 +111,18 @@ export async function nudgeHook(event: HookEvent): Promise<string | null> {
   if (!target) return null;
   const pool = createPool();
   try {
-    await ensureSchema(pool);
+    // No ensureSchema (hot path, see contextHook).
     if (target.kind === 'symbol') {
       const lines: string[] = [];
       for await (const c of streamSymbols(pool, target.term, limit)) lines.push(`- ${c.name} [${c.type}] ${c.service}:${c.path} (usedBy ${c.usedBy})`);
       if (!lines.length) return null;
+      await recordNudge(pool, event, target);
       return [`contract-rag knows "${target.term}" (exact export match):`, ...lines,
         'find_symbol gives the signature, get_imports the importers, with no grep. Grep only for call sites.'].join('\n');
     }
     const files = await findFiles(pool, target.term, limit);
     if (!files.length) return null;
+    await recordNudge(pool, event, target);
     return [`contract-rag has indexed files matching "${target.term}":`, ...files.map((f) => `- ${f.service}:${f.path} (${f.exports} exports)`),
       'find_file lists more, list_file_exports shows what a file exports.'].join('\n');
   } finally {

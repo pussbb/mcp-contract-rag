@@ -37,6 +37,7 @@ database:
 | `languages.python.command` | `python3` | interpreter for the Python extractor |
 | `languages.csharp.command` / `autoBuild` | `dotnet` / `true` | .NET SDK and whether the Roslyn extractor is built on first use and rebuilt when its source is newer than the build |
 | `docs.extensions` | .md, .markdown, .rst, .txt | file extensions to index as documentation |
+| `docs.resultLimit` | `5` | documents returned by `search_documents`, as snippets with their path (not full text) |
 | `docs.maxTokens` | `4000` | max tokens to send to local AI for document relevance scoring |
 | `docs.maxContentLength` | `100000` | max document length in characters for full-text search |
 | `docs.folders[]` | `[]` | folder-specific settings: `path` (case-insensitive pattern), `multiplier` (relevance weight), `enabled` (whether to index) |

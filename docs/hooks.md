@@ -36,6 +36,7 @@ The project needs a database (`database.url`) and, optionally, its own `contract
 ### Nudge and session hooks
 
 - `hooks.nudge.enabled` / `limit` and `hooks.session.enabled` switch them off or cap the listed matches. Both use plain index lookups (no LLM) and stay silent on any error.
+- A shown nudge is recorded as `hook:nudge` in `codebase_tool_usage`, so `yarn usage` shows hints next to the index tool calls (and total response bytes per tool). `nudge` and `context` skip the schema check because they run on every Grep or prompt; a missing schema just means nothing is indexed.
 - The nudge needs an exact match, so its hint is almost always right; a vague pattern gets no hint rather than a wrong one.
 
 ### Safety

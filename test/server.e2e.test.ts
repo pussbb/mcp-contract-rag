@@ -134,6 +134,39 @@ test('match_internal_utilities with type filters by kind, with and without a key
   assert.deepEqual(keyed.map((c: { name: string }) => c.name), ['Exporter']);
 });
 
+test('tools reject calls that cannot be answered', opts, async () => {
+  for (const [name, args] of [
+    ['match_internal_utilities', {}],
+    ['find_file', {}],
+    ['find_file', { prefix: 'Helpers/' }],
+  ] as const) {
+    const res = await client.callTool({ name, arguments: args });
+    assert.equal(res.isError, true, `${name} ${JSON.stringify(args)}`);
+  }
+  const badDirection = await client.callTool({ name: 'get_imports', arguments: { service: 'cs-fixture', path: 'x.cs', direction: 'sideways' } });
+  assert.equal(badDirection.isError, true);
+});
+
+test('find_file with a query can also be narrowed by prefix', opts, async () => {
+  assert.deepEqual((await call('find_file', { query: 'money', prefix: 'Helpers/' })).map((f: { path: string }) => f.path), ['Helpers/MoneyFormatter.cs']);
+  assert.deepEqual(await call('find_file', { query: 'money', prefix: 'nowhere/' }), []);
+});
+
+test('results are compact JSON without null fields', opts, async () => {
+  const res = await client.callTool({ name: 'find_symbol', arguments: { name: 'format_currency' } });
+  const text = (res.content as { text: string }[])[0]!.text;
+  assert.ok(!text.includes('\n  '), 'no indentation');
+  assert.ok(!text.includes(':null'), 'no null fields');
+  const imports = (await client.callTool({ name: 'get_imports', arguments: { service: 'py-fixture', path: 'app/utils/money.py' } })).content as { text: string }[];
+  assert.ok(!imports[0]!.text.includes('\n'));
+});
+
+test('match_internal_utilities explains an empty result', opts, async () => {
+  const r = await call('match_internal_utilities', { query: 'zzqxqx nothingmatches' });
+  assert.deepEqual(r.contracts, []);
+  assert.match(r.hint, /find_file/);
+});
+
 test('find_dead_code returns exports with zero or low usage', opts, async () => {
   const unused = await call('find_dead_code', { maxUsage: 0 });
   assert.ok(Array.isArray(unused));
@@ -150,6 +183,8 @@ test('search_documents supports keyword search across services and within one se
 
   const terms = await call('search_documents', { query: 'auth login token' });
   assert.deepEqual(terms.results.map((r: { service: string }) => r.service).sort(), ['cs-fixture', 'py-fixture']);
+
+  assert.ok(all.results.every((r: { snippet: string; content?: string }) => r.snippet.includes('<b>') && r.content === undefined)); // snippets, never full text
 
   const one = await call('search_documents', { query: 'authentication', service: 'cs-fixture' });
   assert.deepEqual(one.results.map((r: { service: string }) => r.service), ['cs-fixture']);
@@ -196,6 +231,11 @@ test('PreToolUse nudge points Grep/Glob at the index only for indexed names', op
   assert.equal(run('Grep', 'foo.*bar\\('), '');
 });
 
+test('a shown nudge is counted as hook:nudge in the usage table', opts, async () => {
+  const { rows } = await admin.query(`SELECT input FROM ${SCHEMA}.codebase_tool_usage WHERE tool_name = 'hook:nudge' ORDER BY id`);
+  assert.deepEqual(rows.map((r) => r.input), [{ tool: 'Grep', kind: 'symbol', term: 'MoneyFormatter' }, { tool: 'Glob', kind: 'file', term: 'Money' }]);
+});
+
 test('SessionStart hook summarizes the indexed services', opts, async () => {
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
   const out = JSON.parse(execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'session'], { cwd: repo, env, input: '{}' }).toString());
@@ -209,7 +249,7 @@ test('PostToolUse hook records contract-rag calls only', opts, async () => {
   run({ tool_name: 'mcp__contract-rag__find_symbol', tool_input: { name: 'x' }, tool_response: { content: 'abc' }, session_id: 's1' });
   run({ tool_name: 'Bash', tool_input: {}, tool_response: {} });
   run({ tool_name: 'mcp__contract-rag__find_symbol' });
-  const { rows } = await admin.query(`SELECT tool_name, input, response_bytes FROM ${SCHEMA}.codebase_tool_usage ORDER BY id`);
+  const { rows } = await admin.query(`SELECT tool_name, input, response_bytes FROM ${SCHEMA}.codebase_tool_usage WHERE tool_name <> 'hook:nudge' ORDER BY id`);
   assert.deepEqual(rows.map((r) => r.tool_name), ['find_symbol', 'find_symbol']);
   assert.deepEqual(rows[0].input, { name: 'x' });
   assert.ok(rows[0].response_bytes > 0);

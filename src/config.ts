@@ -131,6 +131,8 @@ const schema = z.object({
     extensions: z.array(z.string()).default(['.md', '.markdown', '.rst', '.txt']),
     /** Max tokens to send to local AI for relevance scoring. */
     maxTokens: int.default(4000),
+    /** Documents returned by search_documents (snippets only; Read the file for the rest). */
+    resultLimit: int.default(5),
     /** Max document length in characters for full-text search. */
     maxContentLength: int.default(100000),
     /** Folder-specific configurations for document indexing. */

@@ -7,19 +7,12 @@ import { triage } from '../triage/lmstudio.js';
 import { collectText, jsonArray } from './json-stream.js';
 import { toManifest } from './resources.js';
 import { searchDocuments } from './doc-search.js';
+import { capped, reply } from './format.js';
 
 const SERVICE_HINT = 'the indexed service name as configured in contract-rag.yaml (e.g. "frontend"), not the repo folder name';
 const PATH_HINT = 'path relative to the service root, without a src/ prefix';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
-
-/** Compact JSON (no indentation) without null fields: fewer tokens per result. */
-const compact = (value: unknown): string => JSON.stringify(value, (_k, v) => (v === null ? undefined : v));
-const reply = (value: unknown): ToolResult => ({ content: [{ type: 'text', text: compact(value) }] });
-
-/** Wraps a list that hit its row cap, so the agent knows it is incomplete and narrows the query. */
-const capped = <T>(rows: T[], max: number): T[] | { truncated: true; max: number; results: T[] } =>
-  rows.length >= max ? { truncated: true, max, results: rows } : rows;
 
 /** Importers shown inline on each find_symbol result; get_imports lists them all. */
 const INLINE_IMPORTERS = 5;
@@ -184,20 +177,20 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       inputSchema: {
         service: z.string().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
         maxUsage: z.number().default(0).describe('Maximum usage count to include (0 = unused; 1-3 for low usage)'),
-        limit: z.number().default(100).describe('Maximum number of results to return'),
+        limit: z.number().default(30).describe('Maximum number of results to return'),
       },
     },
-    async ({ service, maxUsage = 0, limit = 100 }) => {
+    async ({ service, maxUsage = 0, limit = 30 }) => {
       const bad = await unknownServiceError(pool, service);
       if (bad) return bad;
-      return reply(await findDeadCode(pool, service, maxUsage, limit));
+      return reply(capped(await findDeadCode(pool, service, maxUsage, limit), limit));
     },
   );
 
   server.registerTool(
     'search_documents',
     {
-      description: 'Full-text search of documentation files (Markdown, reStructuredText, txt) with optional AI relevance scoring. Use for docs and READMEs.',
+      description: 'Full-text search of documentation files (Markdown, reStructuredText, txt). Returns the best few documents with matching snippets and their path; Read the path for the full text.',
       inputSchema: {
         query: z.string().min(2).describe('Search query for documentation'),
         service: z.string().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),

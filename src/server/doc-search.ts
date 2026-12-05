@@ -6,57 +6,37 @@ import { triage } from '../triage/lmstudio.js';
  * Search documentation with PostgreSQL full-text search and local AI relevance scoring.
  * Returns documents that match the query, scored by both full-text search and AI relevance.
  */
-export async function searchDocuments(query: string, pool: any, service?: string): Promise<{ query: string; results: DocumentResult[] }> {
-  // Stage 1: PostgreSQL full-text search
-  const dbResults = await searchDocs(pool, query, 20, service);
+export async function searchDocuments(query: string, pool: any, service?: string): Promise<{ query: string; triage?: string; results: DocumentResult[] }> {
+  // Stage 1: PostgreSQL full-text search (a small candidate pool, ranked by ts_rank)
+  const dbResults = await searchDocs(pool, query, 10, service);
+  if (!dbResults.length) return { query, results: [] };
 
-  if (!dbResults.length) {
-    return { query, results: [] };
-  }
-
-  // Stage 2: Local AI relevance scoring (if enabled)
+  // Stage 2: local AI picks the relevant candidates (if enabled); on any failure keep the rank order.
+  let preferred = new Set<number>();
+  let mode: string | undefined;
   if (config.triage.enabled) {
-    const { mode, contracts } = await triageDocs(query, dbResults);
-    // Map triage results back to our format
-    const triagedIds = new Set(contracts.map((c) => c.id));
-    const results = dbResults.map((r, i) => ({
-      id: i,
-      service: r.service,
-      path: r.path,
-      name: r.name,
-      content: r.content,
-      language: r.language,
-      rank: r.rank,
-      aiRelevance: triagedIds.has(i) ? 1 : 0,
-    }));
-    return { query, results };
+    const triaged = await triageDocs(query, dbResults);
+    mode = triaged.mode;
+    if (triaged.mode === 'llm') preferred = new Set(triaged.contracts.map((c) => c.id));
   }
 
-  // Fallback: return DB results without AI scoring
-  return {
-    query,
-    results: dbResults.map((r, i) => ({
-      id: i,
-      service: r.service,
-      path: r.path,
-      name: r.name,
-      content: r.content,
-      language: r.language,
-      rank: r.rank,
-      aiRelevance: 0,
-    })),
-  };
+  // Snippets only: the agent has the path and can Read the document when it needs the rest.
+  const results = dbResults
+    .map((r, i) => ({ r, i, picked: preferred.has(i) }))
+    .sort((a, b) => Number(b.picked) - Number(a.picked) || a.i - b.i)
+    .filter((x) => mode !== 'llm' || x.picked)
+    .slice(0, config.docs.resultLimit)
+    .map(({ r }) => ({ service: r.service, path: r.path, name: r.name, language: r.language, rank: Number(r.rank.toFixed(4)), snippet: r.snippet }));
+  return { query, ...(mode ? { triage: mode } : {}), results };
 }
 
 interface DocumentResult {
-  id: number;
   service: string;
   path: string;
   name: string;
-  content: string;
   language: string;
   rank: number;
-  aiRelevance: number;
+  snippet: string;
 }
 
 interface TriageDoc {

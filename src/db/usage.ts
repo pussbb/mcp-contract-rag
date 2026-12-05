@@ -18,13 +18,14 @@ export interface UsageSummaryRow {
   tool: string;
   calls: number;
   avgResponseBytes: number | null;
+  totalResponseBytes: number | null;
   lastCalledAt: Date;
 }
 
 export async function usageSummary(pool: pg.Pool): Promise<UsageSummaryRow[]> {
   const { rows } = await pool.query(
     `SELECT tool_name AS tool, count(*)::int AS calls,
-            round(avg(response_bytes))::int AS "avgResponseBytes", max(called_at) AS "lastCalledAt"
+            round(avg(response_bytes))::int AS "avgResponseBytes", sum(response_bytes)::bigint::float8 AS "totalResponseBytes", max(called_at) AS "lastCalledAt"
        FROM codebase_tool_usage GROUP BY tool_name ORDER BY calls DESC, tool_name`,
   );
   return rows;

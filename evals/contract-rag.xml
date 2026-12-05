@@ -1,0 +1,24 @@
+<evaluation>
+   <!-- Questions over test/fixtures (services py-fixture and cs-fixture), in the format of
+        .agents/skills/mcp-builder/scripts/evaluation.py. See docs/evaluation.md. -->
+   <qa_pair>
+      <question>Which file defines the Python function format_currency? Give the path relative to the service root.</question>
+      <answer>app/utils/money.py</answer>
+   </qa_pair>
+   <qa_pair>
+      <question>Which file imports Helpers/MoneyFormatter.cs in the C# fixture service?</question>
+      <answer>Services/InvoiceService.cs</answer>
+   </qa_pair>
+   <qa_pair>
+      <question>How many exports does Domain/Repository.cs have in the C# fixture service?</question>
+      <answer>4</answer>
+   </qa_pair>
+   <qa_pair>
+      <question>Which abstract class in the Python fixture service is about exporting?</question>
+      <answer>Exporter</answer>
+   </qa_pair>
+   <qa_pair>
+      <question>How many files does Services/InvoiceService.cs in the C# fixture service import?</question>
+      <answer>2</answer>
+   </qa_pair>
+</evaluation>

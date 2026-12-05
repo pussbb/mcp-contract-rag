@@ -23,6 +23,8 @@ export interface SearchResult {
   path: string;
   name: string;
   content: string;
+  /** Matching fragments of the content, marked with ts_headline. */
+  snippet: string;
   language: string;
   rank: number;
 }
@@ -87,13 +89,19 @@ export async function searchDocs(
   params.push(limit);
   const limitParam = params.length;
 
+  // ts_headline is costly on long documents, so it runs only on the rows that survive the LIMIT.
   const sql = `
-    SELECT service_name, file_path, file_name, content, language,
-           ts_rank(to_tsvector('english', content), plainto_tsquery('english', $1)) * COALESCE(folder_multiplier, 1) as rank
-    FROM codebase_docs
-    WHERE ${conditions.join(' AND ')}
-    ORDER BY rank DESC
-    LIMIT $${limitParam}
+    SELECT t.*, ts_headline('english', t.content, plainto_tsquery('english', $1),
+                            'MaxFragments=2, MaxWords=35, MinWords=12, FragmentDelimiter=" … "') AS snippet
+    FROM (
+      SELECT service_name, file_path, file_name, content, language,
+             ts_rank(to_tsvector('english', content), plainto_tsquery('english', $1)) * COALESCE(folder_multiplier, 1) AS rank
+      FROM codebase_docs
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY rank DESC
+      LIMIT $${limitParam}
+    ) t
+    ORDER BY t.rank DESC
   `;
 
   const { rows } = await pool.query(sql, params);
@@ -102,6 +110,7 @@ export async function searchDocs(
     path: r.file_path,
     name: r.file_name,
     content: r.content,
+    snippet: r.snippet,
     language: r.language,
     rank: Number(r.rank),
   }));
