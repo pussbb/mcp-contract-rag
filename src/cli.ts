@@ -12,7 +12,8 @@ const HELP = `contract-rag <command>
   dead-code [--service=S] [--max-usage=N] [--limit=L]
                                  find potentially dead/unused exports
   hook <sync|usage|context|nudge|session> Claude Code hook handler (reads the event on stdin)
-  install-hooks [dir] [--shared] add the hooks to a project's Claude Code settings
+  install-hooks [dir] [--shared] [--allow-tools]
+                                 add the hooks to a project's Claude Code settings (--allow-tools: also allow the read-only MCP tools without prompts)
   uninstall-hooks [dir] [--shared]
   install-skill [dir]            add the contract-rag skill (.claude/skills/contract-rag) to a project
 `;
@@ -37,7 +38,7 @@ switch (command) {
   case 'uninstall-hooks': {
     const uninstall = command === 'uninstall-hooks';
     const projectDir = path.resolve(args.find((a) => !a.startsWith('--')) ?? process.cwd());
-    const { file, changed } = installHooks({ projectDir, shared: args.includes('--shared'), uninstall });
+    const { file, changed } = installHooks({ projectDir, shared: args.includes('--shared'), uninstall, allowTools: args.includes('--allow-tools') });
     console.log(`${uninstall ? 'Removed hooks from' : changed ? 'Installed hooks in' : 'Hooks already up to date in'} ${file}`);
     if (!uninstall) {
       for (const h of HOOKS) console.log(`  ${h.event}${h.matcher ? ` (${h.matcher})` : ''} -> hook ${h.hook}`);

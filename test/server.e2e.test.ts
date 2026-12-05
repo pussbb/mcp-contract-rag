@@ -66,6 +66,25 @@ test('match_internal_utilities finds a contract and reports triage mode', opts, 
   assert.equal(r.contracts[0].name, 'MoneyFormatter');
 });
 
+test('every tool is declared read-only and has a title', opts, async () => {
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 9);
+  for (const t of tools) {
+    assert.equal(t.annotations?.readOnlyHint, true, t.name);
+    assert.equal(t.annotations?.openWorldHint, false, t.name);
+    assert.ok(t.title, t.name);
+  }
+});
+
+test('find_symbol falls back to case-insensitive and prefix matches, with a hint', opts, async () => {
+  const r = await call('find_symbol', { name: 'moneyformat' });
+  assert.deepEqual(r.symbols.map((c: { name: string }) => c.name), ['MoneyFormatter']);
+  assert.match(r.hint, /ignoring case/);
+  const exact = await call('find_symbol', { name: 'MONEYFORMATTER' });
+  assert.equal(exact.symbols[0].name, 'MoneyFormatter');
+  assert.deepEqual(await call('find_symbol', { name: 'zzNothingLikeThis' }), []);
+});
+
 test('find_symbol returns exact matches as a JSON array', opts, async () => {
   const r = await call('find_symbol', { name: 'format_currency' });
   assert.deepEqual(r.map((c: { path: string }) => c.path), ['app/utils/money.py']);

@@ -14,7 +14,10 @@ interface HookGroup {
   matcher?: string;
   hooks: { type: string; command: string; timeout?: number }[];
 }
-type Settings = { hooks?: Record<string, HookGroup[]> } & Record<string, unknown>;
+type Settings = { hooks?: Record<string, HookGroup[]>; permissions?: { allow?: string[] } & Record<string, unknown> } & Record<string, unknown>;
+
+/** Permission rule that lets the read-only contract-rag tools run without a prompt. */
+export const ALLOW_RULE = 'mcp__contract-rag';
 
 const MCP_MATCHER = 'mcp__contract-rag__.*';
 
@@ -34,6 +37,8 @@ export interface InstallOptions {
   /** Write the committed .claude/settings.json instead of .claude/settings.local.json. */
   shared?: boolean;
   uninstall?: boolean;
+  /** Also add `permissions.allow: [mcp__contract-rag]`, so the read-only tools run without prompts. */
+  allowTools?: boolean;
 }
 
 /**
@@ -41,7 +46,7 @@ export interface InstallOptions {
  * other setting and hook alone. Running it twice changes nothing. Paths are absolute, so the
  * default target is the untracked settings.local.json.
  */
-export function installHooks({ projectDir, shared = false, uninstall = false }: InstallOptions): { file: string; changed: boolean } {
+export function installHooks({ projectDir, shared = false, uninstall = false, allowTools = false }: InstallOptions): { file: string; changed: boolean } {
   const file = path.join(projectDir, '.claude', shared ? 'settings.json' : 'settings.local.json');
   const before = existsSync(file) ? readFileSync(file, 'utf8') : '';
   const settings: Settings = before.trim() ? (JSON.parse(before) as Settings) : {};
@@ -64,6 +69,17 @@ export function installHooks({ projectDir, shared = false, uninstall = false }: 
     }
   }
   if (!Object.keys(hooks).length) delete settings.hooks;
+
+  // The allow rule is ours only when the user asked for it (or on uninstall, to remove it again).
+  if (settings.permissions?.allow && (allowTools || uninstall)) {
+    settings.permissions.allow = settings.permissions.allow.filter((r) => r !== ALLOW_RULE);
+  }
+  if (allowTools && !uninstall) {
+    const permissions = (settings.permissions ??= {});
+    permissions.allow = [...(permissions.allow ?? []), ALLOW_RULE];
+  }
+  if (settings.permissions?.allow && !settings.permissions.allow.length) delete settings.permissions.allow;
+  if (settings.permissions && !Object.keys(settings.permissions).length) delete settings.permissions;
 
   const after = `${JSON.stringify(settings, null, 2)}\n`;
   const changed = after !== before && !(uninstall && !before);

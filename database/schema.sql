@@ -76,6 +76,8 @@ ALTER TABLE codebase_exports ADD COLUMN IF NOT EXISTS search_tsv tsvector GENERA
     || setweight(to_tsvector('simple', coalesce(description, '')), 'B')
     || setweight(to_tsvector('simple', left(signature, 1000)), 'C')
 ) STORED;
+-- Case-insensitive exact and prefix lookups of find_symbol's fallback.
+CREATE INDEX IF NOT EXISTS idx_exports_name_lower ON codebase_exports (lower(entity_name) text_pattern_ops);
 CREATE INDEX IF NOT EXISTS idx_exports_search_tsv ON codebase_exports USING gin (search_tsv);
 CREATE INDEX IF NOT EXISTS idx_exports_priority ON codebase_exports (priority_score DESC);
 CREATE INDEX IF NOT EXISTS idx_graph_edges ON codebase_edges (service_name, to_file, from_file);

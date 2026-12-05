@@ -32,6 +32,8 @@ const schema = z.object({
     url: z.string().default('http://localhost:1234/v1'),
     model: z.string().default('local-model'),
     timeoutMs: int.default(8000),
+    /** After a failed model call, skip the model for this long (ms) and return the ranked rows. 0 disables. */
+    cooldownMs: int.default(60000),
     /** Max contracts kept after triage. */
     keep: int.default(3),
   }).prefault({}),

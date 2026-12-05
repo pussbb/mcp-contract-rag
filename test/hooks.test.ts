@@ -75,3 +75,29 @@ test('nudgeTerm extracts a symbol from Grep and a file name from Glob, nothing e
   assert.equal(nudgeTerm('Glob', { pattern: '**/*.ts' }), null);
   assert.equal(nudgeTerm('Read', { pattern: 'useAuth' }), null);
 });
+
+test('--allow-tools adds the permission rule once, keeps other rules, and uninstall removes only it', () => {
+  const dir = project();
+  const file = path.join(dir, '.claude', 'settings.local.json');
+  mkdirSync(path.dirname(file));
+  writeFileSync(file, JSON.stringify({ permissions: { allow: ['Bash(ls)'], deny: ['Bash(rm:*)'] } }));
+
+  installHooks({ projectDir: dir, allowTools: true });
+  installHooks({ projectDir: dir, allowTools: true });
+  assert.deepEqual(read(file).permissions, { allow: ['Bash(ls)', 'mcp__contract-rag'], deny: ['Bash(rm:*)'] });
+
+  installHooks({ projectDir: dir }); // plain re-install leaves the user's permissions alone
+  assert.deepEqual(read(file).permissions.allow, ['Bash(ls)', 'mcp__contract-rag']);
+
+  installHooks({ projectDir: dir, uninstall: true });
+  assert.deepEqual(read(file), { permissions: { allow: ['Bash(ls)'], deny: ['Bash(rm:*)'] } });
+});
+
+test('--allow-tools on an empty project, then uninstall, leaves no permissions behind', () => {
+  const dir = project();
+  const file = path.join(dir, '.claude', 'settings.local.json');
+  installHooks({ projectDir: dir, allowTools: true });
+  assert.deepEqual(read(file).permissions, { allow: ['mcp__contract-rag'] });
+  installHooks({ projectDir: dir, uninstall: true });
+  assert.deepEqual(read(file), {});
+});

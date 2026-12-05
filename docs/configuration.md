@@ -20,6 +20,7 @@ database:
 | `database.schema` | `contract_rag` | PostgreSQL schema holding all tables. Created on first use; must be a plain identifier. Use a different schema per environment or project to share one database |
 | `database.poolSize` | `4` | pg pool size |
 | `triage.enabled` / `url` / `model` / `timeoutMs` / `keep` | on, LM Studio on `:1234`, `local-model`, `8000`, `3` | Tier 2 local LLM; any failure falls back to ranked rows |
+| `triage.cooldownMs` | `60000` | after a failed local-model call, skip the model for this long and return the ranked rows (0 disables); avoids waiting for `timeoutMs` on every call while LM Studio is down |
 | `search.tier1Limit` / `resourceLimit` | `12` / `50` | rows fetched before triage / rows in the high-priority resource |
 | `search.maxRows` / `streamBatchSize` | `500` / `100` | SQL `LIMIT` for list-style tools / rows per round trip when streaming from PostgreSQL |
 | `search.candidateLimit` | `2000` | keyword search scores at most this many rows from each candidate source (best full-text rank, highest-priority name matches); lower is faster, higher is more exhaustive |

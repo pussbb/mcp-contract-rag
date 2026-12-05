@@ -211,6 +211,25 @@ export function streamFileExports(pool: pg.Pool, service: string, path: string, 
 }
 
 /**
+ * Exports whose name equals `name` ignoring case, or starts with it (`useauth` finds `useAuth` and
+ * `useAuthState`). Exact-ignoring-case matches come first. Used when the exact lookup finds nothing.
+ */
+export function streamSymbolsLoose(pool: pg.Pool, name: string, limit: number, service?: string): AsyncGenerator<Contract> {
+  const params: (string | number)[] = [name.toLowerCase(), `${escapeLikePattern(name.toLowerCase())}%`];
+  let where = 'WHERE (lower(e.entity_name) = $1 OR lower(e.entity_name) LIKE $2)';
+  if (service) {
+    params.push(service);
+    where += ` AND e.service_name = $${params.length}`;
+  }
+  params.push(limit);
+  return streamRows<Contract>(
+    pool,
+    `${SELECT} ${FROM} ${where} ORDER BY (lower(e.entity_name) = $1) DESC, e.priority_score DESC, e.entity_name LIMIT $${params.length}`,
+    params,
+  );
+}
+
+/**
  * Files that import a file. The graph links files, not individual exports, so this cannot say
  * which export an importer uses.
  */

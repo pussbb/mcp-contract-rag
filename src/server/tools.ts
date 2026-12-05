@@ -2,9 +2,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type pg from 'pg';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { searchExports, streamSymbols, streamFileExports, getImporters, getTopImporters, getFieldUsage, findFieldOwners, getFieldReaders, listServices, listServiceSummaries, listFiles, findFiles, getDependencies, searchByType, findDeadCode, type Contract } from '../db/index.js';
+import { searchExports, streamSymbols, streamSymbolsLoose, streamFileExports, getImporters, getTopImporters, getFieldUsage, findFieldOwners, getFieldReaders, listServices, listServiceSummaries, listFiles, findFiles, getDependencies, searchByType, findDeadCode, type Contract } from '../db/index.js';
 import { triage } from '../triage/lmstudio.js';
-import { collectText, jsonArray } from './json-stream.js';
 import { toManifest } from './resources.js';
 import { searchDocuments } from './doc-search.js';
 import { capped, reply } from './format.js';
@@ -13,6 +12,9 @@ const SERVICE_HINT = 'the indexed service name as configured in contract-rag.yam
 const PATH_HINT = 'path relative to the service root, without a src/ prefix';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
+
+/** Every tool only reads the local index: lets clients skip approval prompts and retries. */
+const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 
 /** Importers shown inline on each find_symbol result; get_imports lists them all. */
 const INLINE_IMPORTERS = 5;
@@ -30,6 +32,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
   server.registerTool(
     'match_internal_utilities',
     {
+      title: 'Find reusable code by need',
+      annotations: READ_ONLY,
       description:
         'Find existing functions, hooks, components and types by what they do, before writing new code. Searches names, JSDoc descriptions and signatures; returns signatures only. With `type` it filters by entity kind instead (query then optional).',
       inputSchema: {
@@ -56,6 +60,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
   server.registerTool(
     'find_symbol',
     {
+      title: 'Find a symbol by name',
+      annotations: READ_ONLY,
       description:
         'Find a function, component or type by exact name: signature, file, `usedBy` (importer-file count) and the first few `importers`. If the name is a property callers read off an export (e.g. a hook\'s return field), `fieldOwners` lists the exports exposing it.',
       inputSchema: {
@@ -76,7 +82,14 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       }
       // Not an export: it may be a property that callers read off an export (e.g. `isAdmin` from `useAuth()`).
       const fieldOwners = await findFieldOwners(pool, name, service, config.search.maxRows);
-      if (!fieldOwners.length) return reply([]);
+      if (!fieldOwners.length) {
+        // Last resort: the name may differ only in case, or be the start of a longer name.
+        const loose: Contract[] = [];
+        for await (const c of streamSymbolsLoose(pool, name, 20, service)) loose.push(c);
+        if (!loose.length) return reply([]);
+        const rows = loose.map((c) => toManifest(c));
+        return reply({ symbols: rows, hint: `No export is named exactly "${name}"; these match ignoring case or as a name prefix.` });
+      }
       const hint = 'No export has this name, but callers read it as a field of these exports. Call get_field_usage with {service, path, entity, field} to list the files that read it.';
       return reply({ symbols: [], fieldOwners, hint });
     },
@@ -85,6 +98,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
   server.registerTool(
     'list_file_exports',
     {
+      title: 'List exports of a file',
+      annotations: READ_ONLY,
       description: 'List all exported contracts of one file.',
       inputSchema: {
         service: z.string().describe(`Indexed service: ${SERVICE_HINT}`),
@@ -94,15 +109,17 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
     async ({ service, path }) => {
       const bad = await unknownServiceError(pool, service);
       if (bad) return bad;
-      return {
-        content: [{ type: 'text', text: await collectText(jsonArray(streamFileExports(pool, service, path, config.search.maxRows), toManifest)) }],
-      };
+      const contracts: Contract[] = [];
+      for await (const c of streamFileExports(pool, service, path, config.search.maxRows)) contracts.push(c);
+      return reply(capped(contracts.map(toManifest), config.search.maxRows));
     },
   );
 
   server.registerTool(
     'get_imports',
     {
+      title: 'File import graph',
+      annotations: READ_ONLY,
       description:
         'File-level import graph of one file: `importers` (default) = files that import it, i.e. who depends on it; `dependencies` = files it imports. Does not narrow to a single export; for which fields callers read use get_field_usage. The index can trail the repo until the next sync.',
       inputSchema: {
@@ -122,6 +139,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
   server.registerTool(
     'list_services',
     {
+      title: 'List indexed services',
+      annotations: READ_ONLY,
       description: 'List the indexed services with file and export counts, to learn the valid `service` names.',
       inputSchema: {},
     },
@@ -131,6 +150,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
   server.registerTool(
     'find_file',
     {
+      title: 'Find or browse files',
+      annotations: READ_ONLY,
       description:
         'Find or browse indexed files. `query`: case-insensitive part of a file name or path (e.g. "useAuth"). `prefix`: list a folder (e.g. "hooks/"; needs `service`). Returns service, path and export count. Only indexed files appear.',
       inputSchema: {
@@ -153,6 +174,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
   server.registerTool(
     'get_field_usage',
     {
+      title: 'Field usage of an export',
+      annotations: READ_ONLY,
       description:
         'Rank the fields that callers read off one export, e.g. which of `user` / `isViewer` are destructured from `useAuth()`. Counts `const { a } = fn()`, `const x = fn(); x.a` and the same on imported values, per read; objects passed on whole are not counted. `path` must be the file that defines the export (barrel re-exports are not followed): get it from find_symbol.',
       inputSchema: {
@@ -173,6 +196,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
   server.registerTool(
     'find_dead_code',
     {
+      title: 'Find unused exports',
+      annotations: READ_ONLY,
       description: 'Exports with zero or low usage, least used first. Usage is file-level (importer files), so an export in an imported file can look used even if nobody calls it.',
       inputSchema: {
         service: z.string().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
@@ -190,6 +215,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
   server.registerTool(
     'search_documents',
     {
+      title: 'Search documentation',
+      annotations: READ_ONLY,
       description: 'Full-text search of documentation files (Markdown, reStructuredText, txt). Returns the best few documents with matching snippets and their path; Read the path for the full text.',
       inputSchema: {
         query: z.string().min(2).describe('Search query for documentation'),

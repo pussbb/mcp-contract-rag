@@ -1,6 +1,6 @@
 import { config } from '../config.js';
 import { searchDocs, type SearchResult } from '../db/docs.js';
-import { triage } from '../triage/lmstudio.js';
+import { modelBreaker } from '../triage/lmstudio.js';
 
 /**
  * Search documentation with PostgreSQL full-text search and local AI relevance scoring.
@@ -67,6 +67,7 @@ async function triageDocs(query: string, results: SearchResult[]): Promise<Triag
     return { mode: 'fallback', contracts: [] };
   }
 
+  if (modelBreaker.isOpen) return { mode: 'fallback', contracts: docs };
   try {
     const list = docs
       .map((d, i) => `[${i}] ${d.path}\n${d.content}`)
@@ -113,8 +114,10 @@ async function triageDocs(query: string, results: SearchResult[]): Promise<Triag
       if (Number.isInteger(i) && i >= 0 && i < docs.length) seen.add(i as number);
     }
 
+    modelBreaker.succeed();
     return { mode: 'llm', contracts: docs.filter((d) => seen.has(d.id)) };
   } catch (err) {
+    modelBreaker.fail();
     console.error(`doc triage skipped: ${err instanceof Error ? err.message : String(err)}`);
     return { mode: 'fallback', contracts: docs };
   }

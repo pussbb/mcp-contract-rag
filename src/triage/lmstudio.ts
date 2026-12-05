@@ -1,5 +1,9 @@
 import { config } from '../config.js';
 import type { Contract } from '../db/index.js';
+import { Breaker } from './breaker.js';
+
+/** Shared by every local-model call (contract and document triage). */
+export const modelBreaker = new Breaker(() => config.triage.cooldownMs);
 
 export type TriageMode = 'llm' | 'fallback' | 'off';
 
@@ -16,10 +20,13 @@ export interface TriageResult {
 export async function triage(query: string, candidates: Contract[]): Promise<TriageResult> {
   if (!config.triage.enabled) return { mode: 'off', contracts: candidates };
   if (candidates.length <= config.triage.keep) return { mode: 'fallback', contracts: candidates };
+  if (modelBreaker.isOpen) return { mode: 'fallback', contracts: candidates };
   try {
     const picked = await askModel(query, candidates);
+    modelBreaker.succeed();
     if (picked.length) return { mode: 'llm', contracts: picked };
   } catch (err) {
+    modelBreaker.fail();
     const errorMessage = err instanceof Error ? err.message : String(err);
     const errorStack = err instanceof Error ? err.stack : undefined;
     console.error(`triage skipped: ${errorMessage}`);
