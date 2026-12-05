@@ -22,6 +22,7 @@ database:
 | `triage.enabled` / `url` / `model` / `timeoutMs` / `keep` | on, LM Studio on `:1234`, `local-model`, `8000`, `3` | Tier 2 local LLM; any failure falls back to ranked rows |
 | `search.tier1Limit` / `resourceLimit` | `12` / `50` | rows fetched before triage / rows in the high-priority resource |
 | `search.maxRows` / `streamBatchSize` | `500` / `100` | SQL `LIMIT` for list-style tools / rows per round trip when streaming from PostgreSQL |
+| `search.candidateLimit` | `2000` | keyword search scores at most this many rows from each candidate source (best full-text rank, highest-priority name matches); lower is faster, higher is more exhaustive |
 | `search.graphLimit` | `5000` | SQL `LIMIT` for the dependency graph resources |
 | `hooks.context.*` | on, 5 contracts, relevance 3, 1500 chars | `UserPromptSubmit` context injection, see [`hooks.md`](./hooks.md) |
 | `usage.enabled` / `storeInput` | `true` / `true` | `PostToolUse` hook records tool calls in `codebase_tool_usage`; `storeInput` also keeps the arguments. Read it with `yarn usage` |

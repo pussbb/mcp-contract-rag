@@ -38,6 +38,8 @@ const schema = z.object({
   search: z.object({
     /** Rows fetched from PostgreSQL before triage. */
     tier1Limit: int.default(12),
+    /** Per keyword search, rows kept from each candidate source (full-text rank, name match) for scoring. */
+    candidateLimit: int.default(2000),
     /** Rows returned by the codebase://exports/high-priority resource. */
     resourceLimit: int.default(50),
     /** Row cap (SQL LIMIT) for list-style tools such as list_file_exports and find_symbol. */

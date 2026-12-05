@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { config } from '../config.js';
 import { streamRows } from './stream.js';
 
 export interface Contract {
@@ -93,14 +94,16 @@ function buildRelevanceClause(tokens: string[], ids: string[], params: (string |
 }
 
 /**
- * Candidate filter served by the GIN indexes: a token is a word prefix in the full-text vector
- * (name, description, signature) or a substring of the name (trigram index). Scoring then runs only
- * on these rows instead of ILIKE-scanning every export. Tokens are `[a-z0-9]+`, so the tsquery is safe.
+ * Candidate filters served by the GIN indexes. `ts`: a token is a word prefix in the full-text vector
+ * (name, description, signature). `name`: a token is a substring of the entity name (trigram index).
+ * Tokens are `[a-z0-9]+`, so the tsquery is safe. `match` is their union.
  */
-function buildCandidateFilter(tokens: string[], params: (string | number)[]): { sql: string; query: string } {
+function buildCandidateFilter(tokens: string[], params: (string | number)[]): { ts: string; name: string; match: string; query: string } {
   const tsq = `$${params.push(tokens.map((t) => `${t}:*`).join(' | '))}`;
-  const likes = tokens.map((t) => `e.entity_name ILIKE $${params.push(`%${escapeLikePattern(t)}%`)}`);
-  return { sql: `(e.search_tsv @@ to_tsquery('simple', ${tsq}) OR ${likes.join(' OR ')})`, query: `to_tsquery('simple', ${tsq})` };
+  const query = `to_tsquery('simple', ${tsq})`;
+  const ts = `e.search_tsv @@ ${query}`;
+  const name = tokens.map((t) => `e.entity_name ILIKE $${params.push(`%${escapeLikePattern(t)}%`)}`).join(' OR ');
+  return { ts, name, match: `(${ts} OR ${name})`, query };
 }
 
 interface RankedQuery {
@@ -114,6 +117,8 @@ interface RankedQuery {
   minRelevance: string;
   /** Placeholder for the row limit, e.g. `$6`. */
   limit: string;
+  /** Optional CTE (`name AS (...)`) the `where` clause may refer to. */
+  cte?: string;
 }
 
 /**
@@ -121,8 +126,8 @@ interface RankedQuery {
  * columns. Sorting full rows (signature, description) for every candidate spills to disk on large
  * indexes; and the `usedBy` subquery only runs for the rows that survive the limit.
  */
-function rankedSql({ relevance, textRank, where, minRelevance, limit }: RankedQuery): string {
-  return `WITH top AS (
+function rankedSql({ relevance, textRank, where, minRelevance, limit, cte }: RankedQuery): string {
+  return `WITH ${cte ? `${cte},` : ''} top AS (
       SELECT id, relevance, priority_score, entity_name, text_rank
         FROM (SELECT e.id, e.priority_score, e.entity_name, ${relevance} AS relevance, ${textRank} AS text_rank
                 FROM codebase_exports e ${where}) r
@@ -141,17 +146,27 @@ export async function searchExports(pool: pg.Pool, query: string, limit: number,
   const relevanceClause = buildRelevanceClause(tokens, identifiers(query), params);
 
   const candidates = buildCandidateFilter(tokens, params);
-  let where = `WHERE ${candidates.sql}`;
+  let scope = '';
   if (service) {
     params.push(service);
-    where += ` AND e.service_name = $${params.length}`;
+    scope = ` AND e.service_name = $${params.length}`;
   }
+  params.push(config.search.candidateLimit);
+  const cap = `$${params.length}`;
+  // Score only the best rows of each source: top full-text rank, and highest-priority name matches.
+  const cte = `cand AS (
+      (SELECT e.id FROM codebase_exports e WHERE ${candidates.ts}${scope}
+        ORDER BY ts_rank_cd(e.search_tsv, ${candidates.query}, 32) DESC, e.priority_score DESC LIMIT ${cap})
+      UNION
+      (SELECT e.id FROM codebase_exports e WHERE (${candidates.name})${scope}
+        ORDER BY e.priority_score DESC LIMIT ${cap}))`;
   params.push(minRelevance, limit);
   const { rows } = await pool.query(
     rankedSql({
+      cte,
       relevance: relevanceClause,
       textRank: `ts_rank_cd(e.search_tsv, ${candidates.query}, 32)`,
-      where,
+      where: 'WHERE e.id IN (SELECT id FROM cand)',
       minRelevance: `relevance >= $${params.length - 1}`,
       limit: `$${params.length}`,
     }),
