@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type pg from 'pg';
 import { srcPath } from '../paths.js';
+import { watchServices } from './watch.js';
 import { config, languageOf, SOURCE_EXTENSIONS, type Language, type ServiceConfig } from '../config.js';
 import {
   createPool, deleteFiles, deleteService, deleteAll, ensureSchema, inSyncTransaction, loadStoredFiles, recomputePriority,
@@ -469,7 +470,30 @@ export async function runIndexCli(argv: string[]): Promise<void> {
   } catch (err) {
     console.error(err);
     process.exitCode = 1;
+    return;
   }
+  if (args.watch !== undefined) await watchUntilStopped(services);
+}
+
+/** `index --watch`: keep the index current while the process runs; Ctrl-C stops it. */
+async function watchUntilStopped(services: ServiceConfig[]): Promise<void> {
+  const pool = createPool();
+  const stop = watchServices(services, async (service) => {
+    try {
+      const s = await syncService(service, { pool, log: (m) => console.error(m) });
+      console.error(`[watch] ${service.name}: changed=${s.changed} removed=${s.removed}`);
+    } catch (err) {
+      console.error(`[watch] ${service.name}: sync failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+  console.error(`[watch] watching ${services.map((s) => s.name).join(', ')} (Ctrl-C to stop)`);
+  await new Promise<void>((resolve) => {
+    const done = () => resolve();
+    process.once('SIGINT', done);
+    process.once('SIGTERM', done);
+  });
+  stop();
+  await pool.end();
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await runIndexCli(process.argv.slice(2));

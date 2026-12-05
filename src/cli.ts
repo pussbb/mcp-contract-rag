@@ -12,7 +12,8 @@ if (import.meta.url.includes('/dist/') && distStatus() === 'stale') {
 const HELP = `contract-rag <command>
 
   serve                          run the MCP server on stdio
-  index [--service=N] [--root=P] sync the index now
+  index [--service=N] [--root=P] [--watch]
+                                 sync the index now; --watch keeps it current until Ctrl-C
   usage                          show recorded tool calls
   dead-code [--service=S] [--max-usage=N] [--limit=L]
                                  find potentially dead/unused exports

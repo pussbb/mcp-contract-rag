@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -131,6 +131,27 @@ test('a small service keeps its best match when a larger one outscores it', opts
   assert.deepEqual(r.contracts.map((c: { name: string }) => c.name).sort(), ['first_helper', 'z_helper']);
   const scoped = await call('match_internal_utilities', { query: 'helper', service: 'live-fixture' });
   assert.deepEqual(scoped.contracts.map((c: { name: string }) => c.name).sort(), ['first_helper', 'second_helper']);
+});
+
+test('index --watch picks up a new file without a tool call', opts, async () => {
+  const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
+  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'index', '--service=live-fixture', '--watch'], { cwd: repo, env, stdio: ['ignore', 'ignore', 'pipe'] });
+  let log = '';
+  child.stderr.on('data', (d) => (log += d));
+  try {
+    for (let i = 0; i < 100 && !log.includes('[watch] watching'); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(log.includes('[watch] watching'), log);
+    writeFileSync(path.join(liveDir, 'c.py'), 'def watched_helper():\n    return 4\n');
+    let found = 0;
+    for (let i = 0; i < 100 && !found; i++) {
+      await new Promise((r) => setTimeout(r, 200));
+      found = (await admin.query(`SELECT 1 FROM ${SCHEMA}.codebase_exports WHERE entity_name = 'watched_helper'`)).rowCount ?? 0;
+    }
+    assert.equal(found, 1, log);
+  } finally {
+    child.kill('SIGINT');
+    await new Promise((r) => child.once('exit', r));
+  }
 });
 
 test('list_services reports file and export counts per service', opts, async () => {

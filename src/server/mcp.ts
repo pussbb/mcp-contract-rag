@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { config } from '../config.js';
+import { version } from '../version.js';
 import { syncAll } from '../parser/indexer.js';
 import { registerResources } from './resources.js';
 import { createSyncGate } from './sync-gate.js';
@@ -34,7 +35,7 @@ function syncBeforeTools(server: McpServer, pool: pg.Pool): void {
 
 /** Create an MCP server with the contract-rag tools and resources registered. */
 export function createMcpServer(pool: pg.Pool): McpServer {
-  const server = new McpServer({ name: config.server.name, version: '0.1.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: config.server.name, version }, { instructions: INSTRUCTIONS });
   if (config.sync.onToolCall) syncBeforeTools(server, pool);
   registerTools(server, pool);
   registerResources(server, pool);
