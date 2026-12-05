@@ -59,3 +59,8 @@ export function createHttpMcpApp(pool: pg.Pool, host = '127.0.0.1') {
 
   return app;
 }
+
+/** Start the HTTP endpoint on `host:port`. The host is always passed to `listen`: omitting it binds every interface. */
+export function listenHttp(pool: pg.Pool, host: string, port: number, onListening?: () => void) {
+  return createHttpMcpApp(pool, host).listen(port, host, onListening);
+}

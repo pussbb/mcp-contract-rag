@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -128,6 +128,25 @@ test('unseen reports each key once per session and everything without a session 
   assert.deepEqual(unseen('s2', ['a'], dir), ['a']); // another session starts fresh
   assert.deepEqual(unseen(undefined, ['a'], dir), ['a']);
   assert.deepEqual(unseen(undefined, ['a'], dir), ['a']);
+});
+
+test('unseen creates a private directory and never writes through a symlink', () => {
+  const base = mkdtempSync(path.join(tmpdir(), 'crag-seen-'));
+  const dir = path.join(base, 'hints');
+  assert.deepEqual(unseen('s1', ['a'], dir), ['a']);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(path.join(dir, 's1.json')).mode & 0o777, 0o600);
+
+  const victim = path.join(base, 'victim.txt');
+  writeFileSync(victim, 'keep');
+  symlinkSync(victim, path.join(dir, 's2.json'));
+  assert.deepEqual(unseen('s2', ['a'], dir), ['a']); // falls back to "show everything"
+  assert.equal(readFileSync(victim, 'utf8'), 'keep');
+
+  const linked = path.join(base, 'linked');
+  symlinkSync(base, linked);
+  assert.deepEqual(unseen('s3', ['a'], linked), ['a']);
+  assert.equal(existsSync(path.join(base, 's3.json')), false);
 });
 
 test('skillStatus is missing, then current after install-skill, then stale when the file differs', () => {
