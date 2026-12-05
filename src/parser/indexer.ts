@@ -65,11 +65,28 @@ export function crawl(root: string, extraIgnoreDirs: string[] = []): Promise<str
 async function readPackageReferences(root: string, extraIgnoreDirs: string[]): Promise<string[]> {
   const projects = await walkFiles(root, extraIgnoreDirs, (name) => name.endsWith('.csproj'));
   const ids = new Set<string>();
-  for (const proj of projects) {
+  await mapLimit(projects, IO_CONCURRENCY, async (proj) => {
     const xml = await readFile(path.join(root, proj), 'utf8');
     for (const m of xml.matchAll(/<PackageReference\s+[^>]*Include="([^"]+)"/g)) ids.add(m[1]!);
-  }
+  });
   return [...ids];
+}
+
+const IO_CONCURRENCY = 64;
+
+/** Runs `fn` over `items` with at most `limit` in flight, so large services cannot exhaust file descriptors. */
+async function mapLimit<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) await fn(items[next++]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+}
+
+/** Logs a failure message plus the stack when there is one. */
+function logFailure(log: (m: string) => void, label: string, err: unknown): void {
+  log(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+  if (err instanceof Error && err.stack) log(err.stack);
 }
 
 const md5 = (text: string) => createHash('md5').update(text).digest('hex');
@@ -80,13 +97,12 @@ async function collectFileMetadata(
   rels: string[],
   root: string,
   stored: Map<string, StoredFile>,
-  log: (m: string) => void,
 ): Promise<{ texts: Map<string, string>; hashes: Map<string, string>; meta: Map<string, { size: number; mtime: number }> }> {
   const texts = new Map<string, string>();
   const hashes = new Map<string, string>();
   const meta = new Map<string, { size: number; mtime: number }>();
 
-  await Promise.all(rels.map(async (rel) => {
+  await mapLimit(rels, IO_CONCURRENCY, async (rel) => {
     const abs = path.join(root, rel);
     const st = await stat(abs);
     const m = { size: st.size, mtime: Math.floor(st.mtimeMs) };
@@ -100,7 +116,7 @@ async function collectFileMetadata(
     const text = await readFile(abs, 'utf8');
     texts.set(rel, text);
     hashes.set(rel, md5(text));
-  }));
+  });
 
   return { texts, hashes, meta };
 }
@@ -118,10 +134,7 @@ async function analyzeAll(rels: string[], textOf: (rel: string) => string, log: 
       try {
         out.set(rel, analyzeSource(textOf(rel), rel));
       } catch (err) {
-        const errorMessage = err instanceof Error ? err.message : String(err);
-        const errorStack = err instanceof Error ? err.stack : undefined;
-        log(`parse failed: ${rel}: ${errorMessage}`);
-        if (errorStack) log(errorStack);
+        logFailure(log, `parse failed: ${rel}`, err);
         out.set(rel, EMPTY);
       }
     }
@@ -134,10 +147,7 @@ async function analyzeAll(rels: string[], textOf: (rel: string) => string, log: 
         out.set(rel, r.error ? EMPTY : { exports: r.exports, imports: r.imports, fieldUsage: [] });
       }
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      const errorStack = err instanceof Error ? err.stack : undefined;
-      log(`python extractor failed: ${errorMessage}`);
-      if (errorStack) log(errorStack);
+      logFailure(log, 'python extractor failed', err);
       for (const rel of Object.keys(py)) out.set(rel, EMPTY);
     }
   }
@@ -145,10 +155,7 @@ async function analyzeAll(rels: string[], textOf: (rel: string) => string, log: 
     try {
       for (const [rel, a] of await analyzeDotnet(cs, log)) out.set(rel, a);
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      const errorStack = err instanceof Error ? err.stack : undefined;
-      log(`C# extractor failed: ${errorMessage}`);
-      if (errorStack) log(errorStack);
+      logFailure(log, 'C# extractor failed', err);
       for (const rel of Object.keys(cs)) out.set(rel, EMPTY);
     }
   }
@@ -214,13 +221,19 @@ function detectFileChanges(
   meta: Map<string, { size: number; mtime: number }>,
 ): FileChanges {
   const removed = [...stored.keys()].filter((p) => !hashes.has(p));
-  const added = rels.filter((p) => !stored.has(p));
-  const changed = rels.filter((p) => stored.get(p)?.hash !== hashes.get(p));
-  const touched = rels.filter((p) => {
+  const added: string[] = [];
+  const changed: string[] = [];
+  const touched: string[] = [];
+  for (const p of rels) {
     const prev = stored.get(p);
-    const m = meta.get(p)!;
-    return prev && prev.hash === hashes.get(p) && (prev.size !== m.size || prev.mtime !== m.mtime);
-  });
+    if (!prev) added.push(p);
+    if (prev?.hash !== hashes.get(p)) {
+      changed.push(p);
+    } else if (prev) {
+      const m = meta.get(p)!;
+      if (prev.size !== m.size || prev.mtime !== m.mtime) touched.push(p);
+    }
+  }
   return { removed, added, changed, touched };
 }
 
@@ -232,8 +245,10 @@ function determineEdgeSources(
   changed: string[],
 ): { structural: boolean; csChanged: boolean; edgeSources: string[] } {
   const structural = added.length > 0 || removed.length > 0;
-  const csChanged = changed.some((p) => languageOf(p) === 'csharp') || (structural && rels.some((p) => languageOf(p) === 'csharp'));
-  const edgeSources = rels.filter((p) => structural || changed.includes(p) || (csChanged && languageOf(p) === 'csharp'));
+  const isCs = (p: string) => languageOf(p) === 'csharp';
+  const changedSet = new Set(changed);
+  const csChanged = changed.some(isCs) || (structural && rels.some(isCs));
+  const edgeSources = rels.filter((p) => structural || changedSet.has(p) || (csChanged && isCs(p)));
   return { structural, csChanged, edgeSources };
 }
 
@@ -251,7 +266,7 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
 
     return await inSyncTransaction(pool, async (client) => {
       const stored = await loadStoredFiles(client, name);
-      const { texts, hashes, meta } = await collectFileMetadata(rels, root, stored, log);
+      const { texts, hashes, meta } = await collectFileMetadata(rels, root, stored);
 
       const textOf = (rel: string): string => {
         const t = texts.get(rel);
@@ -273,9 +288,9 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
       const { structural, csChanged, edgeSources } = determineEdgeSources(rels, added, removed, changed);
 
       // Load any missing file contents for edge analysis
-      for (const rel of edgeSources) {
-        if (!texts.has(rel)) texts.set(rel, await readFile(path.join(root, rel), 'utf8'));
-      }
+      await mapLimit(edgeSources.filter((rel) => !texts.has(rel)), IO_CONCURRENCY, async (rel) => {
+        texts.set(rel, await readFile(path.join(root, rel), 'utf8'));
+      });
       const resolve = createResolver(root, new Set(rels));
       const analyses = await analyzeAll(edgeSources, textOf, log);
       const packages = csChanged ? await readPackageReferences(root, service.ignoreDirs) : [];
