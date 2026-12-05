@@ -123,7 +123,7 @@ export async function nudgeHook(event: HookEvent): Promise<string | null> {
       if (!lines.length) return null;
       await recordNudge(pool, event, target);
       return [`contract-rag knows "${target.term}" (exact export match):`, ...lines,
-        'find_symbol gives the signature, get_imports the importers, with no grep. Grep only for call sites.'].join('\n');
+        'find_symbol gives the signature, get_imports the importers, get_field_usage the files that read a field of an export, with no grep. Grep only for calls of standalone functions and line numbers.'].join('\n');
     }
     const files = await findFiles(pool, target.term, limit);
     if (!files.length) return null;

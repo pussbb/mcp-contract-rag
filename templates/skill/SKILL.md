@@ -1,6 +1,6 @@
 ---
 name: contract-rag
-description: Use BEFORE Grep, Glob, find or ls to locate a symbol, file, importer or existing helper in the indexed services. Answers "where is X defined", "who uses/imports X", "what does this file export", "is there already a helper for Y", "which hooks/types exist" from a database index in one fast call. Holds signatures and the file-level import graph, not source or call sites.
+description: Use BEFORE Grep, Glob, find or ls to locate a symbol, file, importer or existing helper in the indexed services. Answers "where is X defined", "who uses/imports X", "what does this file export", "is there already a helper for Y", "which hooks/types exist" from a database index in one fast call. Holds signatures, the file-level import graph and per-field usage, not source or line-level call sites.
 ---
 
 # contract-rag
@@ -15,6 +15,8 @@ The `contract-rag` MCP server indexes the exported interfaces of this codebase. 
 
 `path` is relative to the service root, exactly as the index returns it: copy it from a previous result. An unknown service returns an error listing the valid names.
 
+Indexed languages: TypeScript/JavaScript, Python and C#. `type` values: `function`, `component`, `hook`, `interface`, `type`, `enum`, `class`, `abstract_class`, `const`, plus C# `struct`, `record`, `delegate`.
+
 ## Which tool
 
 | Question | Tool |
@@ -24,12 +26,13 @@ The `contract-rag` MCP server indexes the exported interfaces of this codebase. 
 | Is there a file called roughly X? What is in this folder? | `find_file` (`query`, or `service` + `prefix`) |
 | What does this file export? | `list_file_exports` |
 | Who imports this file? What does it import? | `get_imports` (`direction`: `importers` or `dependencies`) |
-| Which fields of an export do callers read? | `get_field_usage` (path from `find_symbol`) |
+| Which fields of an export do callers read? Who reads field `x` (e.g. `logout` off `useAuth()`)? | `get_field_usage` (path from `find_symbol`; add `field` to list the files) |
 | Services, docs, unused exports | `list_services`, `search_documents`, `find_dead_code` |
 
 ## Limits: when to use grep instead
 
-- The import graph is **file-level**: it does not say which export an importer uses, nor where it is called. For "every call of `logout()`" use grep.
+- The import graph is **file-level**: it does not say which export an importer uses. Plain function calls are not indexed. But reads of an export's **fields** are: for "who uses `logout`" where `logout` comes out of a hook (`const { logout } = useAuth()`), run `find_symbol` on the name (it returns `fieldOwners`), then `get_field_usage` with `{service, path, entity, field: "logout"}` to list the files that read it. Use grep only for calls of a standalone function, or for line-level locations.
+- Field usage (`get_field_usage`) is built for TypeScript/JavaScript only; Python and C# services have none. C# edges are type based, not import based.
 - Only indexed files appear: config, assets and files outside the configured roots need Glob or grep.
 - Results with `"truncated": true` hit the row cap: narrow the query.
 - The index can trail the repo by a few files until the next sync (it syncs before each tool call). If a count looks low, cross-check with grep.
