@@ -16,12 +16,14 @@ import {
   type TranslationFileRecord, type TranslationUsageRecord,
   loadStoredGraphqlFiles, replaceGraphqlFiles, replaceGraphqlRows, pruneGraphql, getGraphqlScanState, setGraphqlScanState,
   type GraphqlFileRecord, type GraphqlRowRecord,
+  loadApiFacts, replaceApiFacts, replaceApiEndpoints, getApiScanState, setApiScanState,
 } from '../db/index.js';
 import { analyzeDotnet, packageForNamespace, resolveDotnetEdges } from './dotnet.js';
 import { runExtractor } from './external.js';
 import { analyzeSource, type Analysis } from './extract.js';
 import { createResolver, externalPackage, type Resolver } from './resolve.js';
 import { crawlDocs, extractDocs, getChangedDocPaths } from './docs.js';
+import { resolveEndpoints, type ApiFacts } from './api.js';
 import { findEmbeddedGraphql, GRAPHQL_EXTENSIONS, graphqlScanSignature, isGraphqlFile, isGraphqlSource, parseGraphqlText } from './graphql.js';
 import { findTranslationUsages, isTranslationFile, TRANSLATION_EXTENSIONS, parseLocaleFile, usageScanSignature } from './translations.js';
 
@@ -153,7 +155,7 @@ async function analyzeAll(rels: string[], textOf: (rel: string) => string, log: 
       const parsed = await runExtractor(config.languages.python.command, [PY_EXTRACTOR], py);
       for (const [rel, r] of Object.entries(parsed)) {
         if (r.error) log(`parse failed: ${rel}: ${r.error}`);
-        out.set(rel, r.error ? EMPTY : { exports: r.exports, imports: r.imports, fieldUsage: [] });
+        out.set(rel, r.error ? EMPTY : { exports: r.exports, imports: r.imports, fieldUsage: [], ...(r.api ? { api: r.api } : {}) });
       }
     } catch (err) {
       logFailure(log, 'python extractor failed', err);
@@ -293,6 +295,7 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
         await syncDocs(client, name, root, service, log); // docs can change without any code change
         await syncTranslations(client, service, rels, texts, changed, log);
         await syncGraphql(client, service, rels, texts, changed, log);
+        await syncApi(client, service, rels, new Map(), changed, removed, texts, log);
         return stats;
       }
 
@@ -356,6 +359,7 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
       await syncDocs(client, name, root, service, log);
       await syncTranslations(client, service, rels, texts, changed, log);
       await syncGraphql(client, service, rels, texts, changed, log);
+      await syncApi(client, service, rels, analyses, changed, removed, texts, log);
 
       return stats;
     });
@@ -533,6 +537,57 @@ async function syncGraphql(
   await replaceGraphqlRows(client, name, scan, rows);
   await pruneGraphql(client, name, [...sources, ...gqlRels]);
   if (rescan) await setGraphqlScanState(client, name, signature);
+}
+
+/**
+ * FastAPI endpoints. Each Python file's routers, includes, routes and models are kept as facts; when any Python file
+ * changed or went away (or `api` was never scanned), the endpoints of the whole service are recomputed from all facts,
+ * because the full path of a route depends on routers included in other files.
+ */
+async function syncApi(
+  client: pg.PoolClient,
+  service: ServiceConfig,
+  rels: string[],
+  analyses: Map<string, Analysis>,
+  changed: string[],
+  removed: string[],
+  texts: Map<string, string>,
+  log: (m: string) => void,
+): Promise<void> {
+  if (!config.api.enabled) return;
+  const { name, root } = service;
+  const isPy = (rel: string) => languageOf(rel) === 'python';
+  const signature = '1';
+  const rescan = (await getApiScanState(client, name)) !== signature;
+  const pyChanged = changed.filter(isPy);
+  if (!rescan && !pyChanged.length && !removed.some(isPy)) return;
+
+  // Facts for the files to (re)read: from this sync's analyses, else run the extractor now.
+  const wanted = rescan ? rels.filter(isPy) : pyChanged;
+  const fresh = new Map<string, ApiFacts>();
+  const missing = wanted.filter((rel) => !analyses.has(rel));
+  for (const rel of wanted) if (analyses.has(rel) && analyses.get(rel)!.api) fresh.set(rel, analyses.get(rel)!.api!);
+  if (missing.length) {
+    const sources: Record<string, string> = {};
+    await mapLimit(missing, IO_CONCURRENCY, async (rel) => {
+      sources[rel] = texts.get(rel) ?? (await readFile(path.join(root, rel), 'utf8'));
+    });
+    try {
+      for (const [rel, r] of Object.entries(await runExtractor(config.languages.python.command, [PY_EXTRACTOR], sources))) {
+        if (r.api) fresh.set(rel, r.api);
+      }
+    } catch (err) {
+      logFailure(log, 'python extractor failed (api)', err);
+    }
+  }
+  await replaceApiFacts(client, name, wanted, fresh);
+
+  const all = await loadApiFacts(client, name);
+  const resolver = createResolver(root, new Set(rels));
+  const { endpoints, models } = resolveEndpoints(all, resolver);
+  await replaceApiEndpoints(client, name, endpoints, models);
+  await setApiScanState(client, name, signature);
+  if (endpoints.length) log(`Syncing api: ${endpoints.length} endpoints, ${models.length} models`);
 }
 
 /** Sync every configured service over one shared pool. */

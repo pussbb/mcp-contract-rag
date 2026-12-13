@@ -199,6 +199,10 @@ const schema = z.object({
     /** Schema and operation files larger than this many bytes are skipped. */
     maxFileBytes: int.default(5_000_000),
   }).prefault({}),
+  api: z.object({
+    /** Index FastAPI endpoints (routes, parameters, request/response models) from Python source, for `find_endpoint`. */
+    enabled: bool.default(true),
+  }).prefault({}),
   services: z.array(z.object({
     name: z.string().min(1),
     /** Relative to the config file. */

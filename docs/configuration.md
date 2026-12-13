@@ -70,6 +70,7 @@ triage:
 | `graphql.enabled` | `true` | Index GraphQL schemas and operations for `find_graphql` |
 | `graphql.exclude` | `(^\|/)(__generated__\|generated\|gql-generated)/\|\.generated\.` | Case-insensitive regex of paths skipped (generated code repeats every operation) |
 | `graphql.maxFileBytes` | `5000000` | larger schema files are skipped |
+| `api.enabled` | `true` | Index FastAPI endpoints from Python source for `find_endpoint` |
 | `services[]` | one service named after the working directory | `name`, `root` (relative to the YAML file), optional `ignoreDirs`, optional `docsDirs` (extra doc folders relative to the YAML file, e.g. a `docs/` next to `root`; their docs are stored as `../docs/x.md`, relative to `root`). `graphqlDirs` (extra folders, relative to the YAML file, whose `.graphql` / `.gql` files belong to the service, e.g. `backend/` holding the schema next to `root`; stored as `../backend/schema.graphql`; watched too). Docs are only crawled under `root` and `docsDirs` (and `--watch` watches both); `docs.folders[].path` only sets a relevance multiplier and may match the stored path (`../docs/x.md`) or the absolute path |
 
 ## What stays outside YAML

@@ -8,10 +8,11 @@
 - List results that hit the row cap come back as `{truncated, max, results}` instead of a bare array.
 - `search_documents` returns snippets (top 5 by default, `docs.resultLimit`) instead of full document text.
 - `install-hooks` no longer installs the `PreToolUse` sync hook; the MCP server syncs the index itself (`sync.onToolCall`, `sync.minIntervalMs`). Re-running `install-hooks` removes the old entry.
-- Database schema version 11 (lowercase name index, translation and GraphQL tables); applied automatically.
+- Database schema version 12 (lowercase name index, translation, GraphQL and API tables); applied automatically.
 
 ### Added
 
+- `find_endpoint` tool and FastAPI index: routes with full paths (router and `include_router` prefixes resolved across files), summary, description, tags, parameters, dependencies, request/response models with fields, handler file:line, from Python source without running the app. Setting `api.enabled`. Schema version 12.
 - `find_graphql` tool and GraphQL index: schema types, fields and enum values from `.graphql`/`.gql` files, and the fields and variables selected by operations in those files and in `gql`/`graphql` templates (TypeScript) and `gql("""...""")` (Python), with file and line. Settings under `graphql:`, and `services[].graphqlDirs` for schemas outside the service root; generated folders are excluded. New dependency `graphql`.
 - `find_text` also reads conditional keys: `t(cond ? 'a.b' : 'c.d')` records both.
 - `find_text` tool and translation index: locale files (JSON, gettext `.po`, .NET `.resx`) as key -> text per language, plus the source lines using each key (`t()`/`i18nKey` in TS, `_()`/`gettext` in Python, `Localizer[]`/`GetString` in C#). Settings under `translations:`. Schema version 10. The Grep nudge points at it for dotted key patterns.

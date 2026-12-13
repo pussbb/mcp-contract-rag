@@ -21,6 +21,7 @@ let client: Client;
 let configFile = '';
 const liveDir = mkdtempSync(path.join(tmpdir(), 'crag-live-'));
 const docsDir = mkdtempSync(path.join(tmpdir(), 'crag-docs-'));
+const apiDir = mkdtempSync(path.join(tmpdir(), 'crag-api-'));
 const gqlDir = mkdtempSync(path.join(tmpdir(), 'crag-gql-'));
 const i18nDir = mkdtempSync(path.join(tmpdir(), 'crag-i18n-'));
 const call = async (name: string, args: Record<string, unknown>) => {
@@ -44,6 +45,10 @@ before(async () => {
   writeFileSync(path.join(i18nDir, 'src', 'locales', 'en.json'), JSON.stringify({ impersonation: { banner: 'You are viewing the app as {{name}}', exit: 'Back to my account' } }));
   writeFileSync(path.join(i18nDir, 'src', 'locales', 'de.json'), JSON.stringify({ impersonation: { banner: 'Sie sehen die App als {{name}}' } }));
   writeFileSync(path.join(i18nDir, 'src', 'banner.ts'), "const a = t('impersonation.banner');\nconst b = t('impersonation.typo');\nexport const bannerReady = true;\n");
+  mkdirSync(path.join(apiDir, 'routes'), { recursive: true });
+  writeFileSync(path.join(apiDir, 'main.py'), 'from fastapi import FastAPI\nfrom .routes import users\napp = FastAPI()\napp.include_router(users.router, prefix="/v3")\n');
+  writeFileSync(path.join(apiDir, 'routes', '__init__.py'), '');
+  writeFileSync(path.join(apiDir, 'routes', 'users.py'), 'from fastapi import APIRouter\nfrom pydantic import BaseModel, Field\nrouter = APIRouter(prefix="/users", tags=["users"])\n\nclass UserIn(BaseModel):\n    email: str = Field(description="Login e-mail.")\n\n@router.post("/", summary="Create user")\nasync def create_user(body: UserIn):\n    return 1\n');
   mkdirSync(path.join(gqlDir, 'src', 'generated'), { recursive: true });
   writeFileSync(path.join(gqlDir, 'schema.graphql'), 'type Market {\n  "Where the proposal ended up"\n  resultingMarketId: ID\n  title: String!\n}\n\ntype Query {\n  markets(limit: Int): [Market!]!\n}\n');
   writeFileSync(path.join(gqlDir, 'src', 'ops.ts'), "export const Q = graphql(`\n  query Markets($limit: Int) {\n    markets(limit: $limit) {\n      title\n      resultingMarketId\n    }\n  }\n`);\n");
@@ -66,6 +71,7 @@ services:
   - { name: docs-fixture, root: ${docsDir} }
   - { name: i18n-fixture, root: ${i18nDir} }
   - { name: gql-fixture, root: ${gqlDir} }
+  - { name: api-fixture, root: ${apiDir} }
 `);
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
   execFileSync('yarn', ['--silent', 'index'], { cwd: repo, env, stdio: 'ignore' });
@@ -89,7 +95,7 @@ test('match_internal_utilities finds a contract and reports triage mode', opts, 
 
 test('every tool is declared read-only and has a title', opts, async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 11);
+  assert.equal(tools.length, 12);
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
     assert.equal(t.annotations?.openWorldHint, false, t.name);
@@ -180,7 +186,7 @@ test('index --watch picks up a new file without a tool call', opts, async () => 
 test('list_services reports file and export counts per service', opts, async () => {
   const r = await call('list_services', {});
   const names = r.map((s: { service: string }) => s.service);
-  assert.deepEqual(names, ['cs-fixture', 'docs-fixture', 'gql-fixture', 'i18n-fixture', 'live-fixture', 'py-fixture']);
+  assert.deepEqual(names, ['api-fixture', 'cs-fixture', 'docs-fixture', 'gql-fixture', 'i18n-fixture', 'live-fixture', 'py-fixture']);
   assert.ok(r.every((s: { files: number; exports: number }) => s.files > 0 && s.exports > 0));
 });
 
@@ -435,4 +441,14 @@ test('find_graphql returns the schema definition and the operations selecting a 
   assert.ok(v.usedIn.some((u: { kind: string; type: string }) => u.kind === 'variable' && u.type === 'Int'));
   const t = await call('find_graphql', { name: 'Market' });
   assert.deepEqual(t.fields.map((f: { name: string }) => f.name), ['resultingMarketId', 'title']);
+});
+
+test('find_endpoint resolves the full path, parameters and request model', opts, async () => {
+  const r = await call('find_endpoint', { query: 'POST /v3/users', service: 'api-fixture' });
+  assert.equal(r.endpoints[0].route, '/v3/users/');
+  assert.equal(r.endpoints[0].path, 'routes/users.py');
+  assert.equal(r.endpoints[0].requestModel.fields[0].name, 'email');
+  const byField = await call('find_endpoint', { query: 'email', service: 'api-fixture' });
+  assert.equal(byField.endpoints[0].handler, 'create_user');
+  assert.deepEqual((await call('find_endpoint', { query: '/nothing/here' })).endpoints, []);
 });

@@ -70,6 +70,7 @@ describe('grep nudge for translation keys', () => {
   it('treats a dotted pattern as a possible translation key', () => {
     assert.deepEqual(nudgeTerm('Grep', { pattern: 'impersonation\\.banner' }), { kind: 'text', term: 'impersonation.banner' });
     assert.deepEqual(nudgeTerm('Grep', { pattern: 'useAuth' }), { kind: 'symbol', term: 'useAuth' });
+    assert.deepEqual(nudgeTerm('Grep', { pattern: '/v3/admin/customers' }), { kind: 'route', term: '/v3/admin/customers' });
     assert.equal(nudgeTerm('Grep', { pattern: 'foo.*bar' }), null);
   });
 });

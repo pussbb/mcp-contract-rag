@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { parse, type ParserPlugin } from '@babel/parser';
 import type { Comment } from '@babel/types';
+import type { ApiFacts } from './api.js';
 
 // Babel node with loose property access: the extractor duck-types over many node shapes.
 type AstNode = Record<string, any>;
@@ -28,6 +29,8 @@ export interface Analysis {
   defaultExport?: string;
   /** C# only: namespaces imported with `global using`, visible to every file. */
   globalImports?: string[];
+  /** Python only: FastAPI routers, routes and models of the file. */
+  api?: ApiFacts;
 }
 
 export interface FieldUsage {

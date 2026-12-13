@@ -18,6 +18,7 @@ const INSTRUCTIONS = [
   '- who imports a file / what it imports: get_imports; which fields callers read off an export, or which files read field X (e.g. `logout` off `useAuth()`): get_field_usage',
   '- a translation key or UI text (e.g. `impersonation.banner`, "Back to my account"): find_text gives the text in every language and the source lines that use the key (instead of grepping locale JSON files)',
   '- a GraphQL field, type, enum value or variable (`resultingMarketId`, `Market.title`): find_graphql gives the schema definition and every operation (file:line) that selects it, instead of grepping .graphql files and gql templates',
+  '- an HTTP endpoint (FastAPI): its full path, parameters, request/response models and handler file:line, by route, handler, text or parameter name: find_endpoint (instead of grepping route decorators or /openapi.json)',
   '- layout and valid `service` names: list_services; what the docs / READMEs say about X, or which documents mention it: search_documents (instead of grepping docs/ or *.md); unused exports: find_dead_code',
   'It holds contracts, not source or line-level call sites: Read the file once you have its path; grep only for calls of standalone functions, line numbers and non-indexed files. The index can trail the repo until the next sync.',
 ].join('\n');

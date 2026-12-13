@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { createPool, ensureSchema, findFiles, listServiceSummaries, recordToolUsage, searchExports, searchGraphql, searchTranslations, streamSymbols, type Contract } from '../db/index.js';
+import { createPool, ensureSchema, findFiles, listServiceSummaries, recordToolUsage, searchExports, searchEndpoints, searchGraphql, searchTranslations, streamSymbols, type Contract } from '../db/index.js';
 import { syncAll } from '../parser/indexer.js';
 import { unseen } from './seen.js';
 import { skillStatus } from './install.js';
@@ -84,7 +84,7 @@ export async function contextHook(event: HookEvent): Promise<string | null> {
 }
 
 /** What a Grep/Glob call is looking for, when it looks like a symbol or a file name. */
-export type NudgeTerm = { kind: 'symbol' | 'file' | 'text'; term: string };
+export type NudgeTerm = { kind: 'symbol' | 'file' | 'text' | 'route'; term: string };
 
 /**
  * Reads a Grep/Glob tool input and returns the symbol or file name it is after, or null for
@@ -96,6 +96,8 @@ export function nudgeTerm(toolName: string | undefined, input: unknown): NudgeTe
   if (toolName === 'Grep') {
     const word = pattern.trim().replace(/^\\b|\\b$/g, '');
     if (/^[A-Za-z_$][\w$]{2,}$/.test(word)) return { kind: 'symbol', term: word };
+    // A URL path such as `/v3/admin/customers` may be an endpoint.
+    if (/^\/[\w./{}-]{3,}$/.test(word.replace(/\\\./g, '.'))) return { kind: 'route', term: word.replace(/\\\./g, '.') };
     // A dotted key such as `impersonation.banner` (dots may be escaped in a regex) may be a translation key.
     const dotted = word.replace(/\\\./g, '.');
     return /^[A-Za-z_][\w-]*(\.[\w-]+)+$/.test(dotted) ? { kind: 'text', term: dotted } : null;
@@ -126,6 +128,14 @@ export async function nudgeHook(event: HookEvent): Promise<string | null> {
   const pool = createPool();
   try {
     // No ensureSchema (hot path, see contextHook).
+    if (target.kind === 'route') {
+      const { hits } = await searchEndpoints(pool, target.term, limit);
+      if (!hits.length) return null;
+      await recordNudge(pool, event, target);
+      return [`contract-rag has endpoints matching "${target.term}":`,
+        ...hits.map((h) => `- ${h.method} ${h.route} -> ${h.handler} (${h.service}:${h.path}:${h.line})`),
+        'find_endpoint returns the full path, parameters, request/response models and handler location, with no grep. Tools are deferred: load first with ToolSearch `select:mcp__contract-rag__find_endpoint`.'].join('\n');
+    }
     if (target.kind === 'symbol' || target.kind === 'text') {
       const lines: string[] = [];
       if (target.kind === 'symbol') {

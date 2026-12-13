@@ -7,3 +7,4 @@ export * from './sync.js';
 export * from './docs.js';
 export * from './translations.js';
 export * from './graphql.js';
+export * from './api.js';

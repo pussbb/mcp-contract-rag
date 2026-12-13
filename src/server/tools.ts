@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type pg from 'pg';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { searchExports, streamSymbols, streamSymbolsLoose, streamFileExports, getImporters, getTopImporters, getFieldUsage, findFieldOwners, getFieldReaders, listServices, listServiceSummaries, listFiles, findFiles, getDependencies, searchByType, findDeadCode, searchTranslations, searchGraphql, type Contract } from '../db/index.js';
+import { searchExports, streamSymbols, streamSymbolsLoose, streamFileExports, getImporters, getTopImporters, getFieldUsage, findFieldOwners, getFieldReaders, listServices, listServiceSummaries, listFiles, findFiles, getDependencies, searchByType, findDeadCode, searchTranslations, searchGraphql, searchEndpoints, type Contract } from '../db/index.js';
 import { triage } from '../triage/lmstudio.js';
 import { toManifest } from './resources.js';
 import { searchDocuments } from './doc-search.js';
@@ -307,6 +307,27 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       const r = await searchGraphql(pool, name, 20, service);
       const hint = r.definitions.length || r.usedIn.length ? undefined : 'No GraphQL type, field, enum value or variable matches. Schemas are read from .graphql/.gql files and gql/graphql templates; generated code is excluded (`graphql.exclude`).';
       return reply({ name, ...r, hint });
+    },
+  );
+
+  server.registerTool(
+    'find_endpoint',
+    {
+      title: 'Find an HTTP endpoint',
+      annotations: READ_ONLY,
+      description:
+        'Use INSTEAD of grepping route decorators or /openapi.json for a FastAPI endpoint. `query` is a route or part of it (`/v3/admin/customers`, `customers/{id}`, optionally with a method: `POST /v3/admin/customers`), a handler name, text from its summary/description/tag, a parameter name (`authtoken`) or a request-model field. Returns method, full path (router prefixes resolved across files), summary, description, tags, deprecated, handler file:line, parameters (query/path/header/body, with descriptions), `dependencies` (auth), and the request and response models with their fields. Handlers that read parameters by hand show them in `extra`.',
+      inputSchema: {
+        query: text().min(2).describe('Route, handler name, text or parameter name, e.g. "/v3/admin/customers", "POST /v2/login", "authtoken"'),
+        service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
+      },
+    },
+    async ({ query, service }) => {
+      const bad = await unknownServiceError(pool, service);
+      if (bad) return bad;
+      const { hits, total } = await searchEndpoints(pool, query, 15, service);
+      const hint = hits.length ? (total > hits.length ? `${total} endpoints match; the first ${hits.length} are shown. Narrow the query with a longer route or a method.` : undefined) : 'No endpoint matches. Endpoints are read from FastAPI route decorators in Python files; other frameworks are not indexed.';
+      return reply({ query, endpoints: hits, hint });
     },
   );
 }

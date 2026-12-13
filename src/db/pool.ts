@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { databasePath } from '../paths.js';
 
 /** Bump when database/schema.sql changes; the file is idempotent and re-applied on mismatch. */
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 /** All tables live in `database.schema`; unqualified names resolve through search_path. */
 export function createPool(): pg.Pool {

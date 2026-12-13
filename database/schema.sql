@@ -217,3 +217,50 @@ CREATE TABLE IF NOT EXISTS codebase_graphql (
 CREATE INDEX IF NOT EXISTS idx_graphql_name ON codebase_graphql (service_name, lower(name));
 CREATE INDEX IF NOT EXISTS idx_graphql_name_trgm ON codebase_graphql USING gin (name gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_graphql_file ON codebase_graphql (service_name, file_path);
+
+-- FastAPI endpoints. `codebase_api_facts` keeps the routers, includes, routes and models of each Python file, so the
+-- full paths (prefixes of routers included in routers in other files) can be recomputed when one file changes.
+-- `codebase_api_endpoints` and `codebase_api_models` are derived from the facts and replaced as a whole per service.
+CREATE TABLE IF NOT EXISTS codebase_api_facts (
+    service_name TEXT NOT NULL,
+    file_path    TEXT NOT NULL,
+    facts        JSONB NOT NULL,
+    CONSTRAINT codebase_api_facts_pk PRIMARY KEY (service_name, file_path),
+    CONSTRAINT fk_api_facts_file FOREIGN KEY (service_name, file_path)
+        REFERENCES codebase_files (service_name, file_path) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS codebase_api_endpoints (
+    service_name   TEXT NOT NULL,
+    file_path      TEXT NOT NULL,
+    line           INT NOT NULL,
+    method         TEXT NOT NULL,
+    route          TEXT NOT NULL,
+    summary        TEXT,
+    description    TEXT,
+    tags           TEXT[] NOT NULL DEFAULT '{}',
+    deprecated     BOOLEAN NOT NULL DEFAULT FALSE,
+    handler        TEXT NOT NULL,
+    params         JSONB NOT NULL DEFAULT '[]',
+    body_model     TEXT,
+    response_model TEXT,
+    status_code    TEXT,
+    dependencies   TEXT[] NOT NULL DEFAULT '{}',
+    extra          TEXT,
+    mounted        BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS codebase_api_models (
+    service_name TEXT NOT NULL,
+    file_path    TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    line         INT NOT NULL,
+    description  TEXT,
+    bases        TEXT[] NOT NULL DEFAULT '{}',
+    fields       JSONB NOT NULL DEFAULT '[]'
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_endpoints_route ON codebase_api_endpoints (service_name, lower(route));
+CREATE INDEX IF NOT EXISTS idx_api_endpoints_route_trgm ON codebase_api_endpoints USING gin (route gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_api_endpoints_handler ON codebase_api_endpoints (service_name, lower(handler));
+CREATE INDEX IF NOT EXISTS idx_api_models_name ON codebase_api_models (service_name, name);
