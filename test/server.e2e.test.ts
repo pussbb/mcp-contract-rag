@@ -263,6 +263,15 @@ test('search_documents supports keyword search across services and within one se
   assert.deepEqual(one.results.map((r: { service: string }) => r.service), ['live-fixture']);
 });
 
+test('search_documents matches word prefixes, and any word when not all match', opts, async () => {
+  const prefix = await call('search_documents', { query: 'authenti login' }); // "authenti" is no stem of "authentication"
+  assert.deepEqual(prefix.results.map((r: { service: string }) => r.service).sort(), ['docs-fixture', 'live-fixture']);
+  const anyWord = await call('search_documents', { query: 'authentication zzzunknownword' });
+  assert.deepEqual(anyWord.results.map((r: { service: string }) => r.service).sort(), ['docs-fixture', 'live-fixture']);
+  assert.deepEqual((await call('search_documents', { query: 'zzzunknownword' })).results, []);
+  assert.deepEqual((await call('search_documents', { query: 'a !' })).results, []); // no usable words: no error
+});
+
 test('resources: high-priority and per-service template', opts, async () => {
   const top = await client.readResource({ uri: 'codebase://exports/high-priority' });
   assert.ok(JSON.parse((top.contents[0] as { text: string }).text).length > 0);

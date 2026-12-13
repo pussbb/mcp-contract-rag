@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { queryWords } from '../src/db/docs.js';
 import { crawlServiceDocs } from '../src/parser/indexer.js';
 import { crawlDocs, getFolderMultiplier, detectLanguage, getChangedDocPaths } from '../src/parser/docs.js';
 
@@ -34,6 +35,11 @@ describe('document extraction', () => {
     assert.equal(getFolderMultiplier('../docs/a.md', '/repo/docs/a.md', folders), 2);
     assert.equal(getFolderMultiplier('guides/b.md', '/repo/src/guides/b.md', folders), 3);
     assert.equal(getFolderMultiplier('off/c.md', '/repo/src/off/c.md', folders), 1);
+  });
+
+  it('reduces a query to unique lowercase words safe for a tsquery', () => {
+    assert.deepEqual(queryWords("How is the app architected? App & 'x' -- C#"), ['how', 'is', 'the', 'app', 'architected']);
+    assert.deepEqual(queryWords("a ! ' | :*"), []);
   });
 
   it('does not classify newly added documents as changed', () => {

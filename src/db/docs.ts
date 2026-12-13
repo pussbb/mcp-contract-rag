@@ -69,16 +69,33 @@ export async function deleteDocs(client: pg.PoolClient, service: string, paths: 
   await client.query('DELETE FROM codebase_docs WHERE service_name = $1 AND file_path = ANY($2)', [service, paths]);
 }
 
-/** Full-text search for documents. */
+/** Words of a free-text query, lowercased; only letters and digits, so they are safe inside a tsquery. */
+export function queryWords(query: string): string[] {
+  return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].filter((w) => w.length >= 2);
+}
+
+/**
+ * Full-text search of documents. Every word is a prefix match, because stemming alone misses related
+ * forms ("architected" stems to `architect`, "architecture" to `architectur`). All words must match;
+ * when that finds nothing, any word may match and the rank orders the results.
+ */
 export async function searchDocs(
   pool: pg.Pool,
   query: string,
   limit: number,
   service?: string,
 ): Promise<SearchResult[]> {
-  const params: (string | number)[] = [query];
+  const words = queryWords(query);
+  if (!words.length) return [];
+  const all = await searchDocsWith(pool, words.map((w) => `${w}:*`).join(' & '), limit, service);
+  if (all.length || words.length === 1) return all;
+  return searchDocsWith(pool, words.map((w) => `${w}:*`).join(' | '), limit, service);
+}
+
+async function searchDocsWith(pool: pg.Pool, tsquery: string, limit: number, service?: string): Promise<SearchResult[]> {
+  const params: (string | number)[] = [tsquery];
   const conditions = [
-    `to_tsvector('english', content) @@ plainto_tsquery('english', $1)`,
+    `to_tsvector('english', content) @@ to_tsquery('english', $1)`,
   ];
 
   if (service) {
@@ -91,11 +108,11 @@ export async function searchDocs(
 
   // ts_headline is costly on long documents, so it runs only on the rows that survive the LIMIT.
   const sql = `
-    SELECT t.*, ts_headline('english', t.content, plainto_tsquery('english', $1),
+    SELECT t.*, ts_headline('english', t.content, to_tsquery('english', $1),
                             'MaxFragments=2, MaxWords=35, MinWords=12, FragmentDelimiter=" … "') AS snippet
     FROM (
       SELECT service_name, file_path, file_name, content, language,
-             ts_rank(to_tsvector('english', content), plainto_tsquery('english', $1)) * COALESCE(folder_multiplier, 1) AS rank
+             ts_rank(to_tsvector('english', content), to_tsquery('english', $1)) * COALESCE(folder_multiplier, 1) AS rank
       FROM codebase_docs
       WHERE ${conditions.join(' AND ')}
       ORDER BY rank DESC
