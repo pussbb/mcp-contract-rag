@@ -1,7 +1,7 @@
 import { config } from '../config.js';
 import { logError } from '../log.js';
 import { searchDocs, type SearchResult } from '../db/docs.js';
-import { modelBreaker } from '../triage/lmstudio.js';
+import { httpError, modelBreaker } from '../triage/lmstudio.js';
 
 /**
  * Search documentation with PostgreSQL full-text search and local AI relevance scoring.
@@ -104,7 +104,7 @@ async function triageDocs(query: string, results: SearchResult[]): Promise<Triag
       }),
     });
 
-    if (!res.ok) throw new Error(`LM Studio HTTP ${res.status}`);
+    if (!res.ok) throw await httpError(res);
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     const parsed: unknown = JSON.parse(data.choices?.[0]?.message?.content ?? '');
     const selected = (parsed as { selected?: unknown }).selected;

@@ -33,6 +33,23 @@ export async function triage(query: string, candidates: Contract[]): Promise<Tri
   return { mode: 'fallback', contracts: candidates };
 }
 
+/** An Error for a non-2xx LM Studio reply that carries its reason (e.g. "model needs 47 GB"), not just the status. */
+export async function httpError(res: Response): Promise<Error> {
+  let reason = '';
+  try {
+    const body = (await res.text()).trim();
+    try {
+      const msg = (JSON.parse(body) as { error?: { message?: unknown } | string }).error;
+      reason = typeof msg === 'string' ? msg : typeof msg?.message === 'string' ? msg.message : body;
+    } catch {
+      reason = body;
+    }
+  } catch {
+    // an unreadable body leaves just the status
+  }
+  return new Error(`LM Studio HTTP ${res.status}${reason ? `: ${reason.slice(0, 300)}` : ''}`);
+}
+
 async function askModel(query: string, candidates: Contract[]): Promise<Contract[]> {
   const list = candidates
     .map((c, i) => `[${i}] ${c.name} (${c.type}) in ${c.service}:${c.path}\n    ${c.signature.split('\n')[0]}\n    ${c.description ?? ''}`)
@@ -66,7 +83,7 @@ async function askModel(query: string, candidates: Contract[]): Promise<Contract
       },
     }),
   });
-  if (!res.ok) throw new Error(`LM Studio HTTP ${res.status}`);
+  if (!res.ok) throw await httpError(res);
   const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   const parsed: unknown = JSON.parse(data.choices?.[0]?.message?.content ?? '');
   const selected = (parsed as { selected?: unknown }).selected;

@@ -20,3 +20,12 @@ test('describeError handles non-errors and cyclic causes', () => {
   e.cause = e;
   assert.ok(describeError(e).startsWith('loop (cause: loop'));
 });
+
+test('httpError carries the reason LM Studio gives', async () => {
+  const { httpError } = await import('../src/triage/lmstudio.js');
+  const json = await httpError(new Response(JSON.stringify({ error: { message: 'model needs 47 GB' } }), { status: 400 }));
+  assert.equal(json.message, 'LM Studio HTTP 400: model needs 47 GB');
+  const text = await httpError(new Response('boom', { status: 502 }));
+  assert.equal(text.message, 'LM Studio HTTP 502: boom');
+  assert.equal((await httpError(new Response('', { status: 500 }))).message, 'LM Studio HTTP 500');
+});
