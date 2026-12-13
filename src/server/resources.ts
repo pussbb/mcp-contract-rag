@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { config } from '../config.js';
 import { streamAllExports, streamEdges, streamTopExports, streamServiceExports, type Contract } from '../db/index.js';
 import { collectText, jsonArray } from './json-stream.js';
+import { decodeParam } from './input.js';
 
 export function toManifest(c: Contract) {
   return {
@@ -55,7 +56,7 @@ export function registerResources(server: McpServer, pool: pg.Pool): void {
           {
             uri: uri.href,
             mimeType: 'application/json',
-            text: await collectText(jsonArray(streamServiceExports(pool, decodeURIComponent(service), config.search.resourceLimit), toManifest)),
+            text: await collectText(jsonArray(streamServiceExports(pool, decodeParam(service), config.search.resourceLimit), toManifest)),
           },
         ],
       };
@@ -137,7 +138,7 @@ export function registerResources(server: McpServer, pool: pg.Pool): void {
           {
             uri: uri.href,
             mimeType: 'application/json',
-            text: await collectText(jsonArray(streamEdges(pool, config.search.graphLimit, decodeURIComponent(service)))),
+            text: await collectText(jsonArray(streamEdges(pool, config.search.graphLimit, decodeParam(service)))),
           },
         ],
       };

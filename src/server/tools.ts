@@ -7,6 +7,7 @@ import { triage } from '../triage/lmstudio.js';
 import { toManifest } from './resources.js';
 import { searchDocuments } from './doc-search.js';
 import { capped, reply } from './format.js';
+import { text } from './input.js';
 
 const SERVICE_HINT = 'the indexed service name as configured in contract-rag.yaml (e.g. "frontend"), not the repo folder name';
 const PATH_HINT = 'path relative to the service root, without a src/ prefix (a leading "src/" or "./" is stripped if the exact path is not indexed)';
@@ -66,9 +67,9 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       description:
         'Find existing functions, hooks, components and types by what they do, before writing new code. Searches names, JSDoc descriptions and signatures; returns signatures only. With `type` it filters by entity kind instead (query then optional).',
       inputSchema: {
-        query: z.string().min(2).optional().describe('What you need, e.g. "currency conversion". Required unless `type` is set'),
-        type: z.string().optional().describe('Only this kind: function, component, hook, interface, type, enum, class, abstract_class, const'),
-        service: z.string().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
+        query: text().min(2).optional().describe('What you need, e.g. "currency conversion". Required unless `type` is set'),
+        type: text().optional().describe('Only this kind: function, component, hook, interface, type, enum, class, abstract_class, const'),
+        service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
       },
     },
     async ({ query, type, service }) => {
@@ -94,8 +95,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       description:
         'Find a function, component or type by exact name: signature, file, `usedBy` (importer-file count) and the first few `importers`. If the name is a property callers read off an export (e.g. a hook\'s return field), `fieldOwners` lists the exports exposing it.',
       inputSchema: {
-        name: z.string().describe('Exact symbol name to find'),
-        service: z.string().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
+        name: text().describe('Exact symbol name to find'),
+        service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
       },
     },
     async ({ name, service }) => {
@@ -131,8 +132,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description: 'List all exported contracts of one file.',
       inputSchema: {
-        service: z.string().describe(`Required. Indexed service: ${SERVICE_HINT}`),
-        path: z.string().describe(`File ${PATH_HINT}`),
+        service: text().describe(`Required. Indexed service: ${SERVICE_HINT}`),
+        path: text().describe(`File ${PATH_HINT}`),
       },
     },
     async ({ service, path }) => {
@@ -156,8 +157,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       description:
         'File-level import graph of one file: `importers` (default) = files that import it, i.e. who depends on it; `dependencies` = files it imports. Does not narrow to a single export; for which fields callers read use get_field_usage. The index can trail the repo until the next sync.',
       inputSchema: {
-        service: z.string().describe(`Required. Indexed service: ${SERVICE_HINT}`),
-        path: z.string().describe(`File ${PATH_HINT}; take it from find_symbol, find_file or list_file_exports`),
+        service: text().describe(`Required. Indexed service: ${SERVICE_HINT}`),
+        path: text().describe(`File ${PATH_HINT}; take it from find_symbol, find_file or list_file_exports`),
         direction: z.enum(['importers', 'dependencies']).default('importers').describe('importers: who imports this file. dependencies: what this file imports'),
       },
     },
@@ -191,9 +192,9 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       description:
         'Find or browse indexed files. `query`: case-insensitive part of a file name or path (e.g. "useAuth"). `prefix`: list a folder (e.g. "hooks/"; needs `service`). Returns service, path and export count. Only indexed files appear.',
       inputSchema: {
-        query: z.string().min(2).optional().describe('Part of the file name or path'),
-        prefix: z.string().optional().describe(`Only files whose ${PATH_HINT} starts with this, e.g. "hooks/". With no query, lists the folder`),
-        service: z.string().optional().describe(`Limit to one indexed service (required without \`query\`): ${SERVICE_HINT}`),
+        query: text().min(2).optional().describe('Part of the file name or path'),
+        prefix: text().optional().describe(`Only files whose ${PATH_HINT} starts with this, e.g. "hooks/". With no query, lists the folder`),
+        service: text().optional().describe(`Limit to one indexed service (required without \`query\`): ${SERVICE_HINT}`),
       },
     },
     async ({ query, prefix, service }) => {
@@ -215,10 +216,10 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       description:
         'Rank the fields that callers read off one export, e.g. which of `user` / `isViewer` are destructured from `useAuth()`. Counts `const { a } = fn()`, `const x = fn(); x.a` and the same on imported values, per read; objects passed on whole are not counted. `path` must be the file that defines the export (barrel re-exports are not followed): get it from find_symbol.',
       inputSchema: {
-        service: z.string().describe(`Required. Indexed service: ${SERVICE_HINT}`),
-        path: z.string().describe(`File that exports the entity, ${PATH_HINT}`),
-        entity: z.string().describe('Exported name, e.g. "useAuth"'),
-        field: z.string().optional().describe('Optional field name; when set, lists the files that read that field instead of ranking all fields'),
+        service: text().describe(`Required. Indexed service: ${SERVICE_HINT}`),
+        path: text().describe(`File that exports the entity, ${PATH_HINT}`),
+        entity: text().describe('Exported name, e.g. "useAuth"'),
+        field: text().optional().describe('Optional field name; when set, lists the files that read that field instead of ranking all fields'),
       },
     },
     async ({ service, path, entity, field }) => {
@@ -236,7 +237,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description: 'Exports with zero or low usage, least used first. Usage is file-level (importer files), so an export in an imported file can look used even if nobody calls it.',
       inputSchema: {
-        service: z.string().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
+        service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
         maxUsage: z.number().default(0).describe('Maximum usage count to include (0 = unused; 1-3 for low usage)'),
         limit: z.number().default(30).describe('Maximum number of results to return'),
       },
@@ -255,8 +256,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description: 'Full-text search of documentation files (Markdown, reStructuredText, txt). Returns the best few documents with matching snippets and their path; Read the path for the full text.',
       inputSchema: {
-        query: z.string().min(2).describe('Search query for documentation'),
-        service: z.string().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
+        query: text().min(2).describe('Search query for documentation'),
+        service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
       },
     },
     async ({ query, service }) => {

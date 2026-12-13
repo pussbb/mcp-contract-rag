@@ -359,3 +359,21 @@ test('UserPromptSubmit hook injects matching contracts and stays silent otherwis
   assert.equal(run('/money format'), '');
   assert.equal(run('money'), ''); // shorter than minPromptChars
 });
+
+test('string inputs with a NUL byte are rejected before reaching PostgreSQL', opts, async () => {
+  const cases: [string, Record<string, unknown>][] = [
+    ['find_file', { query: 'a\0b' }],
+    ['find_file', { service: 'cs-fixture', prefix: 'a\0' }],
+    ['find_symbol', { name: 'a\0b' }],
+    ['match_internal_utilities', { query: 'money\0format' }],
+    ['search_documents', { query: 'auth\0login' }],
+  ];
+  for (const [name, args] of cases) {
+    const res = await client.callTool({ name, arguments: args });
+    const text = (res.content as { text: string }[])[0]!.text;
+    assert.ok(res.isError, `${name} should fail`);
+    assert.match(text, /NUL/, name);
+    assert.doesNotMatch(text, /invalid byte sequence/, name);
+  }
+  await assert.rejects(client.readResource({ uri: 'codebase://exports/service/a%00b' }), /Invalid service name/);
+});
