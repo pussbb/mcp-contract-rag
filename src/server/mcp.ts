@@ -9,6 +9,7 @@ import { registerTools } from './tools.js';
 
 // Sent to every client on connect, so agents learn this without the project skill installed.
 const INSTRUCTIONS = [
+  'If these tools are deferred (no schema loaded), load them first with ToolSearch `select:mcp__contract-rag__<tool>,...`: calling one without its schema fails argument validation. Call list_services for valid `service` names; path-taking tools need both `service` and `path`.',
   'Database index of the exported contracts (signatures, JSDoc descriptions, file-level import graph, per-field usage) of the configured codebases. Lookups take milliseconds: use these tools BEFORE grep/rg/find/ls/Glob for the questions below.',
   '- what exists / is there a helper for X (by meaning, before writing new code): match_internal_utilities; add `type` to filter by kind (hook, interface, ...)',
   '- where is symbol X defined, with its signature and first importers: find_symbol (exact name)',

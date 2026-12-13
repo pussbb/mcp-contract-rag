@@ -104,6 +104,16 @@ test('list_file_exports lists every contract of a file', opts, async () => {
   assert.deepEqual(r.map((c: { name: string }) => c.name).sort(), ['IRepository', 'Invoice', 'Repository', 'Status']);
 });
 
+test('list_file_exports accepts a src/ or ./ prefixed path and hints on an unknown file', opts, async () => {
+  const names = (r: { name: string }[]) => r.map((c) => c.name).sort();
+  const plain = await call('list_file_exports', { service: 'cs-fixture', path: 'Domain/Repository.cs' });
+  assert.deepEqual(names(await call('list_file_exports', { service: 'cs-fixture', path: 'src/Domain/Repository.cs' })), names(plain));
+  assert.deepEqual(names(await call('list_file_exports', { service: 'cs-fixture', path: './Domain/Repository.cs' })), names(plain));
+  const missing = await call('list_file_exports', { service: 'cs-fixture', path: 'src/Nope/Repository.cs' });
+  assert.deepEqual(missing.contracts, []);
+  assert.match(missing.hint, /Repository\.cs/);
+});
+
 test('get_imports returns importers by default and dependencies on request', opts, async () => {
   const r = await call('get_imports', { service: 'cs-fixture', path: 'Helpers/MoneyFormatter.cs' });
   assert.deepEqual(r.files, ['Services/InvoiceService.cs']);

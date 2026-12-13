@@ -9,7 +9,7 @@ import { searchDocuments } from './doc-search.js';
 import { capped, reply } from './format.js';
 
 const SERVICE_HINT = 'the indexed service name as configured in contract-rag.yaml (e.g. "frontend"), not the repo folder name';
-const PATH_HINT = 'path relative to the service root, without a src/ prefix';
+const PATH_HINT = 'path relative to the service root, without a src/ prefix (a leading "src/" or "./" is stripped if the exact path is not indexed)';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 
@@ -26,6 +26,35 @@ async function unknownServiceError(pool: pg.Pool, service: string | undefined): 
   if (known.includes(service)) return null;
   const text = `Unknown service "${service}". Indexed services: ${known.length ? known.join(', ') : '(none)'}.`;
   return { content: [{ type: 'text', text }], isError: true };
+}
+
+
+/** Path spellings an agent may use for the same indexed file: as given, then without `./`, a leading `/` or `src/`. */
+function pathCandidates(path: string): string[] {
+  const trimmed = path.trim().replace(/^(\.\/|\/)+/, '');
+  return [...new Set([path, trimmed, trimmed.replace(/^src\//, '')])];
+}
+
+/**
+ * Runs `lookup` with the path as given, then with common alternative spellings, and returns the first non-empty
+ * result with the path that matched. When nothing matches, `hint` points at find_file instead of an empty list.
+ */
+async function lookupByPath<T>(
+  pool: pg.Pool,
+  service: string,
+  path: string,
+  lookup: (path: string) => Promise<T[]>,
+): Promise<{ path: string; rows: T[]; hint?: string }> {
+  for (const candidate of pathCandidates(path)) {
+    const rows = await lookup(candidate);
+    if (rows.length) return { path: candidate, rows };
+  }
+  const name = path.split('/').pop() ?? path;
+  const similar = name.length >= 2 ? (await findFiles(pool, name, 5, service)).map((f) => f.path) : [];
+  const hint = similar.length
+    ? `No indexed file at "${path}" in service "${service}". Paths are relative to the service root. Similar indexed files: ${similar.join(', ')}.`
+    : `No indexed file at "${path}" in service "${service}". Paths are relative to the service root; use find_file to look it up.`;
+  return { path, rows: [], hint };
 }
 
 export function registerTools(server: McpServer, pool: pg.Pool): void {
@@ -102,16 +131,20 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description: 'List all exported contracts of one file.',
       inputSchema: {
-        service: z.string().describe(`Indexed service: ${SERVICE_HINT}`),
+        service: z.string().describe(`Required. Indexed service: ${SERVICE_HINT}`),
         path: z.string().describe(`File ${PATH_HINT}`),
       },
     },
     async ({ service, path }) => {
       const bad = await unknownServiceError(pool, service);
       if (bad) return bad;
-      const contracts: Contract[] = [];
-      for await (const c of streamFileExports(pool, service, path, config.search.maxRows)) contracts.push(c);
-      return reply(capped(contracts.map(toManifest), config.search.maxRows));
+      const found = await lookupByPath(pool, service, path, async (candidate) => {
+        const rows: Contract[] = [];
+        for await (const c of streamFileExports(pool, service, candidate, config.search.maxRows)) rows.push(c);
+        return rows;
+      });
+      if (found.hint) return reply({ contracts: [], hint: found.hint });
+      return reply(capped(found.rows.map(toManifest), config.search.maxRows));
     },
   );
 
@@ -123,7 +156,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       description:
         'File-level import graph of one file: `importers` (default) = files that import it, i.e. who depends on it; `dependencies` = files it imports. Does not narrow to a single export; for which fields callers read use get_field_usage. The index can trail the repo until the next sync.',
       inputSchema: {
-        service: z.string().describe(`Indexed service: ${SERVICE_HINT}`),
+        service: z.string().describe(`Required. Indexed service: ${SERVICE_HINT}`),
         path: z.string().describe(`File ${PATH_HINT}; take it from find_symbol, find_file or list_file_exports`),
         direction: z.enum(['importers', 'dependencies']).default('importers').describe('importers: who imports this file. dependencies: what this file imports'),
       },
@@ -131,8 +164,11 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
     async ({ service, path, direction = 'importers' }) => {
       const bad = await unknownServiceError(pool, service);
       if (bad) return bad;
-      const files = direction === 'importers' ? await getImporters(pool, service, path) : await getDependencies(pool, service, path);
-      return reply({ service, path, direction, files });
+      const lookup = (p: string) => (direction === 'importers' ? getImporters(pool, service, p) : getDependencies(pool, service, p));
+      const found = await lookupByPath(pool, service, path, lookup);
+      // An indexed file nobody imports has no rows either: keep the hint only when the file itself is unknown.
+      const known = found.hint ? (await findFiles(pool, path, 20, service)).some((f) => pathCandidates(path).includes(f.path)) : true;
+      return reply({ service, path: found.path, direction, files: found.rows, hint: known ? undefined : found.hint });
     },
   );
 
@@ -179,7 +215,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       description:
         'Rank the fields that callers read off one export, e.g. which of `user` / `isViewer` are destructured from `useAuth()`. Counts `const { a } = fn()`, `const x = fn(); x.a` and the same on imported values, per read; objects passed on whole are not counted. `path` must be the file that defines the export (barrel re-exports are not followed): get it from find_symbol.',
       inputSchema: {
-        service: z.string().describe(`Indexed service: ${SERVICE_HINT}`),
+        service: z.string().describe(`Required. Indexed service: ${SERVICE_HINT}`),
         path: z.string().describe(`File that exports the entity, ${PATH_HINT}`),
         entity: z.string().describe('Exported name, e.g. "useAuth"'),
         field: z.string().optional().describe('Optional field name; when set, lists the files that read that field instead of ranking all fields'),
