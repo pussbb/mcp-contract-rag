@@ -110,6 +110,6 @@ export function createHttpMcpApp(pool: pg.Pool, host = '127.0.0.1', limits: Sess
 export const isLoopbackHost = (host: string): boolean => ['127.0.0.1', '::1', 'localhost'].includes(host.toLowerCase()) || host.startsWith('127.');
 
 /** Start the HTTP endpoint on `host:port`. The host is always passed to `listen`: omitting it binds every interface. */
-export function listenHttp(pool: pg.Pool, host: string, port: number, onListening?: () => void, limits?: SessionLimits) {
+export function listenHttp(pool: pg.Pool, host: string, port: number, onListening?: (err?: Error) => void, limits?: SessionLimits) {
   return createHttpMcpApp(pool, host, limits).listen(port, host, onListening);
 }

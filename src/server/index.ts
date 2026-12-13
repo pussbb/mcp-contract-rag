@@ -18,7 +18,12 @@ if (config.server.transport === 'http') {
   if (!isLoopbackHost(config.server.host)) {
     console.error(`WARNING: the HTTP endpoint listens on ${config.server.host} and has no authentication: anyone who can reach it can read the index. Use 127.0.0.1, or put an authenticating proxy in front.`);
   }
-  const httpServer = listenHttp(pool, config.server.host, config.server.port, () => {
+  const httpServer = listenHttp(pool, config.server.host, config.server.port, (err?: Error) => {
+    // Express 5 passes listen errors (EADDRINUSE, ...) to this callback instead of throwing.
+    if (err) {
+      logError(`cannot listen on ${config.server.host}:${config.server.port}`, err, true);
+      process.exit(1);
+    }
     console.error(`${config.server.name} MCP server ready on HTTP ${config.server.host}:${config.server.port}`);
   });
 
