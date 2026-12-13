@@ -37,6 +37,7 @@ before(async () => {
   writeFileSync(path.join(docsDir, 'a.py'), 'def z_helper():\n    return 3\n');
   mkdirSync(path.join(docsDir, 'docs'));
   writeFileSync(path.join(docsDir, 'docs', 'security.md'), 'Authentication auth login token validation.');
+  writeFileSync(path.join(docsDir, 'docs', 'design.md'), 'The lead architect and the analyst reviewed it; we analyze the results.');
   configFile = path.join(mkdtempSync(path.join(tmpdir(), 'crag-e2e-')), 'contract-rag.yaml');
   writeFileSync(configFile, `
 database:
@@ -270,6 +271,14 @@ test('search_documents matches word prefixes, and any word when not all match', 
   assert.deepEqual(anyWord.results.map((r: { service: string }) => r.service).sort(), ['docs-fixture', 'live-fixture']);
   assert.deepEqual((await call('search_documents', { query: 'zzzunknownword' })).results, []);
   assert.deepEqual((await call('search_documents', { query: 'a !' })).results, []); // no usable words: no error
+});
+
+test('search_documents finds related word forms in both directions', opts, async () => {
+  const paths = async (query: string) => (await call('search_documents', { query })).results.map((r: { path: string }) => r.path);
+  assert.deepEqual(await paths('architecture'), ['docs/design.md']); // stem `architectur` vs stored `architect`
+  assert.deepEqual(await paths('analysis'), ['docs/design.md']); // stem `analysi` vs stored `analyz`
+  assert.deepEqual(await paths('architected'), ['docs/design.md']);
+  assert.deepEqual(await paths('analyzing'), ['docs/design.md']);
 });
 
 test('resources: high-priority and per-service template', opts, async () => {

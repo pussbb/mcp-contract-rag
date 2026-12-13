@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { queryWords } from '../src/db/docs.js';
+import { queryWords, wordPrefixes } from '../src/db/docs.js';
 import { docExcerpt, withMinRank } from '../src/server/doc-search.js';
 import { crawlServiceDocs } from '../src/parser/indexer.js';
 import { crawlDocs, getFolderMultiplier, detectLanguage, getChangedDocPaths } from '../src/parser/docs.js';
@@ -60,6 +60,13 @@ describe('document extraction', () => {
     assert.deepEqual(withMinRank(hits, 0.025), [{ rank: 0.4 }, { rank: 0.025 }]);
     assert.equal(withMinRank(hits, 0), hits);
     assert.deepEqual(withMinRank(hits, 1), []);
+  });
+
+  it('adds a shortened stem prefix only for long stems, and skips stop words', () => {
+    assert.deepEqual(wordPrefixes({ word: 'architecture', stem: 'architectur' }), { stemmed: 'architecture', raw: 'architect' });
+    assert.deepEqual(wordPrefixes({ word: 'analysis', stem: 'analysi' }), { stemmed: 'analysis', raw: 'analy' });
+    assert.deepEqual(wordPrefixes({ word: 'hosting', stem: 'host' }), { stemmed: 'hosting' });
+    assert.equal(wordPrefixes({ word: 'the', stem: null }), null);
   });
 
   it('does not classify newly added documents as changed', () => {

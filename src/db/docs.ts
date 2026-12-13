@@ -74,10 +74,30 @@ export function queryWords(query: string): string[] {
   return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].filter((w) => w.length >= 2);
 }
 
+/** A stem this long also matches by a prefix two characters shorter, so a query stem that overshoots still finds shorter forms. */
+const MIN_STEM_FOR_TRIM = 7;
+const MAX_WORDS = 12;
+
+/** One query word with its English stem (null for a stop word such as "the", which can never match). */
+export interface StemmedWord {
+  word: string;
+  stem: string | null;
+}
+
 /**
- * Full-text search of documents. Every word is a prefix match, because stemming alone misses related
- * forms ("architected" stems to `architect`, "architecture" to `architectur`). All words must match;
- * when that finds nothing, any word may match and the rank orders the results.
+ * The prefixes a word is searched by. The word itself (Postgres stems it before the prefix match, so
+ * "deployment" finds "deploy"), plus its stem shortened by two characters: "architecture" stems to
+ * `architectur`, which would not match the stored `architect`; `architect` matches both.
+ */
+export function wordPrefixes({ word, stem }: StemmedWord): { stemmed: string; raw?: string } | null {
+  if (stem === null) return null;
+  return { stemmed: word, ...(stem.length >= MIN_STEM_FOR_TRIM ? { raw: stem.slice(0, -2) } : {}) };
+}
+
+/**
+ * Full-text search of documents. Every word is a prefix match and also matches by the shortened stem,
+ * so related forms are found in both directions ("architecture" <-> "architect", "analysis" <-> "analyze").
+ * All words must match; when that finds nothing, any word may match and the rank orders the results.
  */
 export async function searchDocs(
   pool: pg.Pool,
@@ -85,18 +105,31 @@ export async function searchDocs(
   limit: number,
   service?: string,
 ): Promise<SearchResult[]> {
-  const words = queryWords(query);
+  const words = queryWords(query).slice(0, MAX_WORDS);
   if (!words.length) return [];
-  const all = await searchDocsWith(pool, words.map((w) => `${w}:*`).join(' & '), limit, service);
-  if (all.length || words.length === 1) return all;
-  return searchDocsWith(pool, words.map((w) => `${w}:*`).join(' | '), limit, service);
+  const { rows: stems } = await pool.query(
+    `SELECT w, (ts_lexize('english_stem', w))[1] AS stem FROM unnest($1::text[]) AS w`,
+    [words],
+  );
+  const terms = (stems as { w: string; stem: string | null }[]).map((r) => wordPrefixes({ word: r.w, stem: r.stem })).filter((t) => t !== null);
+  if (!terms.length) return [];
+  const all = await searchDocsWith(pool, terms, '&&', limit, service);
+  if (all.length || terms.length === 1) return all;
+  return searchDocsWith(pool, terms, '||', limit, service);
 }
 
-async function searchDocsWith(pool: pg.Pool, tsquery: string, limit: number, service?: string): Promise<SearchResult[]> {
-  const params: (string | number)[] = [tsquery];
-  const conditions = [
-    `to_tsvector('english', content) @@ to_tsquery('english', $1)`,
-  ];
+async function searchDocsWith(pool: pg.Pool, terms: { stemmed: string; raw?: string }[], op: '&&' | '||', limit: number, service?: string): Promise<SearchResult[]> {
+  const params: (string | number)[] = [];
+  // Each word is `english` (stemmed, then prefix) OR `simple` (the shortened stem, used as is against stored stems).
+  const parts = terms.map((t) => {
+    params.push(`${t.stemmed}:*`);
+    const stemmed = `to_tsquery('english', $${params.length})`;
+    if (!t.raw) return stemmed;
+    params.push(`${t.raw}:*`);
+    return `(${stemmed} || to_tsquery('simple', $${params.length}))`;
+  });
+  const tsquery = `(${parts.join(` ${op} `)})`;
+  const conditions = [`to_tsvector('english', content) @@ ${tsquery}`];
 
   if (service) {
     params.push(service);
@@ -108,11 +141,11 @@ async function searchDocsWith(pool: pg.Pool, tsquery: string, limit: number, ser
 
   // ts_headline is costly on long documents, so it runs only on the rows that survive the LIMIT.
   const sql = `
-    SELECT t.*, ts_headline('english', t.content, to_tsquery('english', $1),
+    SELECT t.*, ts_headline('english', t.content, ${tsquery},
                             'MaxFragments=2, MaxWords=35, MinWords=12, FragmentDelimiter=" … "') AS snippet
     FROM (
       SELECT service_name, file_path, file_name, content, language,
-             ts_rank(to_tsvector('english', content), to_tsquery('english', $1)) * COALESCE(folder_multiplier, 1) AS rank
+             ts_rank(to_tsvector('english', content), ${tsquery}) * COALESCE(folder_multiplier, 1) AS rank
       FROM codebase_docs
       WHERE ${conditions.join(' AND ')}
       ORDER BY rank DESC
