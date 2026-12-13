@@ -2,7 +2,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { config } from '../config.js';
 import { createPool, ensureSchema } from '../db/index.js';
 import { logError } from '../log.js';
-import { listenHttp } from './http.js';
+import { isLoopbackHost, listenHttp } from './http.js';
 import { createMcpServer } from './mcp.js';
 
 // stdout carries the MCP protocol: log to stderr only.
@@ -15,6 +15,9 @@ const pool = createPool();
 await ensureSchema(pool);
 
 if (config.server.transport === 'http') {
+  if (!isLoopbackHost(config.server.host)) {
+    console.error(`WARNING: the HTTP endpoint listens on ${config.server.host} and has no authentication: anyone who can reach it can read the index. Use 127.0.0.1, or put an authenticating proxy in front.`);
+  }
   const httpServer = listenHttp(pool, config.server.host, config.server.port, () => {
     console.error(`${config.server.name} MCP server ready on HTTP ${config.server.host}:${config.server.port}`);
   });

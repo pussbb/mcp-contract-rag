@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import pg from 'pg';
-import { createHttpMcpApp, listenHttp } from '../src/server/http.js';
+import { createHttpMcpApp, isLoopbackHost, listenHttp } from '../src/server/http.js';
 import { loadConfig } from '../src/config.js';
 
 test('HTTP transport gives each MCP session its own server', async () => {
@@ -71,4 +71,9 @@ test('HTTP sessions are capped and idle ones are closed', async () => {
     await once(httpServer, 'close');
     await pool.end();
   }
+});
+
+test('isLoopbackHost tells local-only hosts from reachable ones', () => {
+  for (const h of ['127.0.0.1', '127.0.1.1', '::1', 'localhost', 'LOCALHOST']) assert.equal(isLoopbackHost(h), true, h);
+  for (const h of ['0.0.0.0', '::', '192.168.1.5', 'example.com']) assert.equal(isLoopbackHost(h), false, h);
 });
