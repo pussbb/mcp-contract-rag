@@ -34,7 +34,7 @@ cp contract-rag-full-demo.yaml contract-rag.yaml
 All string values support `${ENV_VAR}` or `${ENV_VAR:-default}` syntax:
 ```yaml
 database:
-  url: ${DATABASE_URL:-postgres://postgres:postgres@localhost:5432/contract_rag}
+  url: ${DATABASE_URL:-postgres://postgres:postgres@localhost:45432/contract_rag}
 ```
 
 ### Key Sections

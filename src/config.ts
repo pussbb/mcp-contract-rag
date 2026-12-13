@@ -24,7 +24,7 @@ const schema = z.object({
     host: z.string().default('127.0.0.1'),
   }).prefault({}),
   database: z.object({
-    url: z.string().default('postgres://postgres:postgres@localhost:5432/contract_rag'),
+    url: z.string().default('postgres://postgres:postgres@localhost:45432/contract_rag'),
     /** PostgreSQL schema (namespace) that holds the tables. Created on first use. */
     schema: identifier.default('contract_rag'),
     poolSize: int.default(4),

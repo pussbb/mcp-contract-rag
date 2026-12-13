@@ -3,7 +3,7 @@
 # Copy this file to contract-rag.yaml and customize as needed
 
 database:
-  url: postgres://postgres:postgres@localhost:5432/contract_rag
+  url: postgres://postgres:postgres@localhost:45432/contract_rag
   schema: contract_rag_demo
   poolSize: 4
 

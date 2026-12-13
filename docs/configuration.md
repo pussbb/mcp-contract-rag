@@ -6,7 +6,7 @@ String values may use `${ENV_VAR}` or `${ENV_VAR:-default}`, so secrets and per-
 
 ```yaml
 database:
-  url: ${DATABASE_URL:-postgres://postgres:postgres@localhost:5432/contract_rag}
+  url: ${DATABASE_URL:-postgres://postgres:postgres@localhost:45432/contract_rag}
 ```
 
 ## Keys

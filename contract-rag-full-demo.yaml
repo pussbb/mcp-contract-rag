@@ -4,7 +4,7 @@
 
 # Database connection (use ${VAR:-default} for environment variables)
 database:
-  url: ${DATABASE_URL:-postgres://postgres:postgres@localhost:5432/contract_rag}
+  url: ${DATABASE_URL:-postgres://postgres:postgres@localhost:45432/contract_rag}
   schema: contract_rag_demo
   poolSize: 4
 

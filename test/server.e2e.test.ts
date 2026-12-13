@@ -10,7 +10,7 @@ import pg from 'pg';
 
 // End-to-end: index the fixtures into a throwaway PostgreSQL schema, then call the real MCP server.
 // Skipped when PostgreSQL is not reachable.
-const url = process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/contract_rag';
+const url = process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:45432/contract_rag';
 const SCHEMA = 'contract_rag_test';
 const repo = path.resolve(import.meta.dirname, '..');
 

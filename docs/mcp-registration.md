@@ -132,14 +132,14 @@ yarn db:up
 This starts a Docker Compose Postgres instance. The default connection string is:
 
 ```
-postgres://postgres:postgres@localhost:5432/contract_rag
+postgres://postgres:postgres@localhost:45432/contract_rag
 ```
 
 You can override this in `contract-rag.yaml`:
 
 ```yaml
 database:
-  url: ${DATABASE_URL:-postgres://postgres:postgres@localhost:5432/contract_rag}
+  url: ${DATABASE_URL:-postgres://postgres:postgres@localhost:45432/contract_rag}
 ```
 
 ## Initial index
