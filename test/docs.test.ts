@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { crawlServiceDocs } from '../src/parser/indexer.js';
 import { crawlDocs, detectLanguage, getChangedDocPaths } from '../src/parser/docs.js';
 
 describe('document extraction', () => {
@@ -13,6 +14,19 @@ describe('document extraction', () => {
     writeFileSync(path.join(root, 'sub', 'a.md'), '# lower');
     writeFileSync(path.join(root, 'code.ts'), '');
     assert.deepEqual(await crawlDocs(root), ['README.MD', 'sub/a.md']);
+  });
+
+  it('indexes docsDirs outside the service root with paths relative to the root', async () => {
+    const repo = mkdtempSync(path.join(tmpdir(), 'docs-repo-'));
+    mkdirSync(path.join(repo, 'src'));
+    mkdirSync(path.join(repo, 'docs', 'deep'), { recursive: true });
+    writeFileSync(path.join(repo, 'src', 'inner.md'), '# inner');
+    writeFileSync(path.join(repo, 'docs', 'architecture.md'), '# arch');
+    writeFileSync(path.join(repo, 'docs', 'deep', 'lazy.md'), '# lazy');
+    const root = path.join(repo, 'src');
+    const cfg = { name: 's', root, ignoreDirs: [], docsDirs: [path.join(repo, 'docs'), path.join(repo, 'missing')] };
+    assert.deepEqual(await crawlServiceDocs(root, cfg), ['../docs/architecture.md', '../docs/deep/lazy.md', 'inner.md']);
+    assert.deepEqual(await crawlServiceDocs(root, { ...cfg, docsDirs: [] }), ['inner.md']);
   });
 
   it('does not classify newly added documents as changed', () => {

@@ -162,6 +162,8 @@ const schema = z.object({
     root: z.string().default('.'),
     /** Extra directory names to skip for this service only. */
     ignoreDirs: z.array(z.string()).default([]),
+    /** Extra directories (relative to the config file) whose docs belong to this service, e.g. a `docs/` folder next to `root`. Indexed paths stay relative to `root`, so they look like `../docs/guide.md`. */
+    docsDirs: z.array(z.string()).default([]),
   })).default([]),
 });
 
@@ -174,6 +176,8 @@ export interface ServiceConfig {
   /** Absolute root of the service; file paths in the DB are relative to it. */
   root: string;
   ignoreDirs: string[];
+  /** Absolute directories with extra docs for this service. */
+  docsDirs: string[];
 }
 
 /** Replaces ${VAR} and ${VAR:-default} in every string value. */
@@ -198,8 +202,8 @@ export function loadConfig(file = path.resolve(process.env.CONTRACT_RAG_CONFIG ?
   const cfg = parsed.data;
   const baseDir = exists ? path.dirname(file) : process.cwd();
   const services: ServiceConfig[] = cfg.services.length
-    ? cfg.services.map((s) => ({ name: s.name, root: path.resolve(baseDir, s.root), ignoreDirs: s.ignoreDirs }))
-    : [{ name: path.basename(baseDir), root: baseDir, ignoreDirs: [] }];
+    ? cfg.services.map((s) => ({ name: s.name, root: path.resolve(baseDir, s.root), ignoreDirs: s.ignoreDirs, docsDirs: s.docsDirs.map((d) => path.resolve(baseDir, d)) }))
+    : [{ name: path.basename(baseDir), root: baseDir, ignoreDirs: [], docsDirs: [] }];
   return {
     ...cfg,
     file: exists ? file : null,

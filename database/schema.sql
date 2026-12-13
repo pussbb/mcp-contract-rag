@@ -1,4 +1,5 @@
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
+-- In public, not the first schema on the search_path: another contract-rag schema in the same database must see gin_trgm_ops too.
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
 
 -- Tables are created in the schema named by `database.schema` in contract-rag.yaml
 -- (the connection's search_path points at it), so names here are unqualified.

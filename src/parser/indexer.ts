@@ -283,7 +283,7 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
 
       await upsertFiles(client, name, touched.map(record));
       if (!changed.length && !removed.length) {
-        await syncDocs(client, name, root, service.ignoreDirs, log); // docs can change without any code change
+        await syncDocs(client, name, root, service, log); // docs can change without any code change
         return stats;
       }
 
@@ -344,7 +344,7 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
       await recomputePriority(client, name);
 
       // Sync documentation files
-      await syncDocs(client, name, root, service.ignoreDirs, log);
+      await syncDocs(client, name, root, service, log);
 
       return stats;
     });
@@ -353,9 +353,18 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
   }
 }
 
+/** Docs under the service root plus those in its `docsDirs`; paths are relative to the root (`../docs/a.md` outside it). */
+export async function crawlServiceDocs(root: string, cfg: ServiceConfig): Promise<string[]> {
+  const rels = new Set(await crawlDocs(root, cfg.ignoreDirs));
+  for (const dir of cfg.docsDirs) {
+    for (const rel of await crawlDocs(dir, cfg.ignoreDirs).catch(() => [])) rels.add(toPosix(path.relative(root, path.join(dir, rel))));
+  }
+  return [...rels].sort();
+}
+
 /** Sync documentation files separately from source code. */
-async function syncDocs(client: pg.PoolClient, service: string, root: string, extraIgnoreDirs: string[], log: (m: string) => void): Promise<void> {
-  const docRels = await crawlDocs(root, extraIgnoreDirs);
+async function syncDocs(client: pg.PoolClient, service: string, root: string, cfg: ServiceConfig, log: (m: string) => void): Promise<void> {
+  const docRels = await crawlServiceDocs(root, cfg);
   const stored = await loadStoredDocs(client, service);
 
   const removed = [...stored.keys()].filter((p) => !docRels.includes(p));
@@ -463,7 +472,7 @@ export async function runIndexCli(argv: string[]): Promise<void> {
 
   // Normal sync
   let services = config.services;
-  if (args.root) services = [{ name: args.service ?? path.basename(path.resolve(args.root)), root: path.resolve(args.root), ignoreDirs: [] }];
+  if (args.root) services = [{ name: args.service ?? path.basename(path.resolve(args.root)), root: path.resolve(args.root), ignoreDirs: [], docsDirs: [] }];
   else if (args.service) services = services.filter((s) => s.name === args.service);
   try {
     console.log(await syncAll({ services, log: (m) => console.error(m) }));
