@@ -21,6 +21,8 @@ let client: Client;
 let configFile = '';
 const liveDir = mkdtempSync(path.join(tmpdir(), 'crag-live-'));
 const docsDir = mkdtempSync(path.join(tmpdir(), 'crag-docs-'));
+const gqlDir = mkdtempSync(path.join(tmpdir(), 'crag-gql-'));
+const i18nDir = mkdtempSync(path.join(tmpdir(), 'crag-i18n-'));
 const call = async (name: string, args: Record<string, unknown>) => {
   const res = await client.callTool({ name, arguments: args });
   const text = (res.content as { text: string }[])[0]!.text;
@@ -38,6 +40,14 @@ before(async () => {
   mkdirSync(path.join(docsDir, 'docs'));
   writeFileSync(path.join(docsDir, 'docs', 'security.md'), 'Authentication auth login token validation.');
   writeFileSync(path.join(docsDir, 'docs', 'design.md'), 'The lead architect and the analyst reviewed it; we analyze the results.');
+  mkdirSync(path.join(i18nDir, 'src', 'locales'), { recursive: true });
+  writeFileSync(path.join(i18nDir, 'src', 'locales', 'en.json'), JSON.stringify({ impersonation: { banner: 'You are viewing the app as {{name}}', exit: 'Back to my account' } }));
+  writeFileSync(path.join(i18nDir, 'src', 'locales', 'de.json'), JSON.stringify({ impersonation: { banner: 'Sie sehen die App als {{name}}' } }));
+  writeFileSync(path.join(i18nDir, 'src', 'banner.ts'), "const a = t('impersonation.banner');\nconst b = t('impersonation.typo');\nexport const bannerReady = true;\n");
+  mkdirSync(path.join(gqlDir, 'src', 'generated'), { recursive: true });
+  writeFileSync(path.join(gqlDir, 'schema.graphql'), 'type Market {\n  "Where the proposal ended up"\n  resultingMarketId: ID\n  title: String!\n}\n\ntype Query {\n  markets(limit: Int): [Market!]!\n}\n');
+  writeFileSync(path.join(gqlDir, 'src', 'ops.ts'), "export const Q = graphql(`\n  query Markets($limit: Int) {\n    markets(limit: $limit) {\n      title\n      resultingMarketId\n    }\n  }\n`);\n");
+  writeFileSync(path.join(gqlDir, 'src', 'generated', 'gen.ts'), 'export const D = graphql(`query Gen { markets { resultingMarketId } }`);\n');
   configFile = path.join(mkdtempSync(path.join(tmpdir(), 'crag-e2e-')), 'contract-rag.yaml');
   writeFileSync(configFile, `
 database:
@@ -54,6 +64,8 @@ services:
   - { name: cs-fixture, root: ${path.join(repo, 'test/fixtures/cs-service')} }
   - { name: live-fixture, root: ${liveDir} }
   - { name: docs-fixture, root: ${docsDir} }
+  - { name: i18n-fixture, root: ${i18nDir} }
+  - { name: gql-fixture, root: ${gqlDir} }
 `);
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
   execFileSync('yarn', ['--silent', 'index'], { cwd: repo, env, stdio: 'ignore' });
@@ -77,7 +89,7 @@ test('match_internal_utilities finds a contract and reports triage mode', opts, 
 
 test('every tool is declared read-only and has a title', opts, async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 9);
+  assert.equal(tools.length, 11);
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
     assert.equal(t.annotations?.openWorldHint, false, t.name);
@@ -168,7 +180,7 @@ test('index --watch picks up a new file without a tool call', opts, async () => 
 test('list_services reports file and export counts per service', opts, async () => {
   const r = await call('list_services', {});
   const names = r.map((s: { service: string }) => s.service);
-  assert.deepEqual(names, ['cs-fixture', 'docs-fixture', 'live-fixture', 'py-fixture']);
+  assert.deepEqual(names, ['cs-fixture', 'docs-fixture', 'gql-fixture', 'i18n-fixture', 'live-fixture', 'py-fixture']);
   assert.ok(r.every((s: { files: number; exports: number }) => s.files > 0 && s.exports > 0));
 });
 
@@ -385,4 +397,42 @@ test('string inputs with a NUL byte are rejected before reaching PostgreSQL', op
     assert.doesNotMatch(text, /invalid byte sequence/, name);
   }
   await assert.rejects(client.readResource({ uri: 'codebase://exports/service/a%00b' }), /Invalid service name/);
+});
+
+test('find_text finds a key or a visible text with every language and its usages', opts, async () => {
+  const byKey = await call('find_text', { query: 'impersonation.banner', service: 'i18n-fixture' });
+  assert.equal(byKey.translations[0].key, 'impersonation.banner');
+  assert.equal(byKey.translations[0].values.de, 'Sie sehen die App als {{name}}');
+  assert.deepEqual(byKey.translations[0].usedIn, [{ path: 'src/banner.ts', line: 1 }]);
+  assert.deepEqual(byKey.unresolved.map((u: { key: string }) => u.key), []);
+
+  const byText = await call('find_text', { query: 'back to my account' });
+  assert.equal(byText.translations[0].key, 'impersonation.exit');
+  assert.deepEqual(byText.translations[0].missingIn, ['de']);
+
+  const typo = await call('find_text', { query: 'impersonation.typo' });
+  assert.deepEqual(typo.translations, []);
+  assert.deepEqual(typo.unresolved[0].usedIn, [{ path: 'src/banner.ts', line: 2 }]);
+});
+
+test('find_text follows a changed locale file and a changed source file', opts, async () => {
+  writeFileSync(path.join(i18nDir, 'src', 'locales', 'de.json'), JSON.stringify({ impersonation: { banner: 'Neu {{name}}', exit: 'Zurück' } }));
+  writeFileSync(path.join(i18nDir, 'src', 'banner.ts'), "const a = t('impersonation.banner');\nconst c = t(`impersonation.${x}`);\nexport const bannerReady = true;\n");
+  const r = await call('find_text', { query: 'impersonation.exit', service: 'i18n-fixture' });
+  assert.equal(r.translations[0].values.de, 'Zurück');
+  assert.deepEqual(r.translations[0].missingIn, []);
+  assert.deepEqual(r.translations[0].usedIn, [{ path: 'src/banner.ts', line: 2, dynamic: true }]);
+  assert.deepEqual((await call('find_text', { query: 'impersonation.typo' })).unresolved, []);
+});
+
+test('find_graphql returns the schema definition and the operations selecting a field', opts, async () => {
+  const r = await call('find_graphql', { name: 'resultingMarketId', service: 'gql-fixture' });
+  assert.equal(r.definitions[0].parent, 'Market');
+  assert.equal(r.definitions[0].type, 'ID');
+  assert.equal(r.definitions[0].description, 'Where the proposal ended up');
+  assert.deepEqual(r.usedIn.map((u: { path: string; line: number; operation: string; fieldPath: string }) => [u.path, u.line, u.operation, u.fieldPath]), [['src/ops.ts', 5, 'Markets', 'markets']]);
+  const v = await call('find_graphql', { name: 'limit' });
+  assert.ok(v.usedIn.some((u: { kind: string; type: string }) => u.kind === 'variable' && u.type === 'Int'));
+  const t = await call('find_graphql', { name: 'Market' });
+  assert.deepEqual(t.fields.map((f: { name: string }) => f.name), ['resultingMarketId', 'title']);
 });

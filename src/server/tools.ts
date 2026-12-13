@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type pg from 'pg';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { searchExports, streamSymbols, streamSymbolsLoose, streamFileExports, getImporters, getTopImporters, getFieldUsage, findFieldOwners, getFieldReaders, listServices, listServiceSummaries, listFiles, findFiles, getDependencies, searchByType, findDeadCode, type Contract } from '../db/index.js';
+import { searchExports, streamSymbols, streamSymbolsLoose, streamFileExports, getImporters, getTopImporters, getFieldUsage, findFieldOwners, getFieldReaders, listServices, listServiceSummaries, listFiles, findFiles, getDependencies, searchByType, findDeadCode, searchTranslations, searchGraphql, type Contract } from '../db/index.js';
 import { triage } from '../triage/lmstudio.js';
 import { toManifest } from './resources.js';
 import { searchDocuments } from './doc-search.js';
@@ -265,6 +265,48 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       const bad = await unknownServiceError(pool, service);
       if (bad) return bad;
       return reply(await searchDocuments(query, pool, service));
+    },
+  );
+
+  server.registerTool(
+    'find_text',
+    {
+      title: 'Find a translation or UI text',
+      annotations: READ_ONLY,
+      description:
+        'Use INSTEAD of grepping locale/i18n JSON files or the source for a translation key or a visible text. `query` is a key (`impersonation.banner`, or part of one) or a piece of the text a user sees ("Back to my account"), case-insensitive. Returns each matching key with its text in every language, `missingIn` (languages without it), the locale `files` that define it, and `usedIn` (source file + line of `t(\'key\')` / `i18nKey` calls; `dynamic` = a template-literal prefix). `unresolved` lists keys used in code that no locale file defines.',
+      inputSchema: {
+        query: text().min(2).describe('Translation key (or part of it) or visible text, e.g. "impersonation.banner" or "Back to my account"'),
+        service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
+      },
+    },
+    async ({ query, service }) => {
+      const bad = await unknownServiceError(pool, service);
+      if (bad) return bad;
+      const { hits, unresolved } = await searchTranslations(pool, query, 20, service);
+      const hint = hits.length || unresolved.length ? undefined : 'No translation key or text matches. Locale files are found by `translations.pattern`; for other strings grep the source.';
+      return reply({ query, translations: hits, unresolved, hint });
+    },
+  );
+
+  server.registerTool(
+    'find_graphql',
+    {
+      title: 'Find a GraphQL field, type or variable',
+      annotations: READ_ONLY,
+      description:
+        'Use INSTEAD of grepping .graphql schemas and gql`...` / graphql(`...`) operations for a GraphQL name: a field (`resultingMarketId`), `Type.field`, a type, an enum value or an operation variable, case-insensitive. Returns `definitions` (schema type + declared type, file, line), `fields` when the name is a type, and `usedIn`: every operation or fragment that selects the field or declares the variable, with file, line, operation name and the field path (`proposals.items`). Generated code is not indexed.',
+      inputSchema: {
+        name: text().min(2).describe('GraphQL name, e.g. "resultingMarketId", "Market.title", "SubmissionStatus" or "limit"'),
+        service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
+      },
+    },
+    async ({ name, service }) => {
+      const bad = await unknownServiceError(pool, service);
+      if (bad) return bad;
+      const r = await searchGraphql(pool, name, 20, service);
+      const hint = r.definitions.length || r.usedIn.length ? undefined : 'No GraphQL type, field, enum value or variable matches. Schemas are read from .graphql/.gql files and gql/graphql templates; generated code is excluded (`graphql.exclude`).';
+      return reply({ name, ...r, hint });
     },
   );
 }

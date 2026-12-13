@@ -62,7 +62,15 @@ triage:
 | `docs.maxTokens` | `4000` | token budget for the local AI's document relevance scoring, shared by the candidates; each is sent as its opening plus the matching passage, not its full text |
 | `docs.maxContentLength` | `100000` | max document length in characters for full-text search |
 | `docs.folders[]` | `[]` | folder-specific settings: `path` (case-insensitive pattern), `multiplier` (relevance weight), `enabled` (whether to index) |
-| `services[]` | one service named after the working directory | `name`, `root` (relative to the YAML file), optional `ignoreDirs`, optional `docsDirs` (extra doc folders relative to the YAML file, e.g. a `docs/` next to `root`; their docs are stored as `../docs/x.md`, relative to `root`). Docs are only crawled under `root` and `docsDirs` (and `--watch` watches both); `docs.folders[].path` only sets a relevance multiplier and may match the stored path (`../docs/x.md`) or the absolute path |
+| `translations.enabled` | `true` | Index locale files and the source lines that use each key, for `find_text` (see below) |
+| `translations.pattern` | `(^\|/)(locales?\|i18n\|translations?\|langs?\|languages?\|messages\|intl)/` | Case-insensitive regex a `.json` path (relative to the service root) must match to count as a locale file. `.po` and `.resx` files always count |
+| `translations.functions.<lang>` | typescript `t`, `$t`, `translate`; python `_`, `gettext`, `gettext_lazy`, `ngettext`, `pgettext`, `t`; csharp `GetString`, `T`, `Translate` | functions whose first string argument is a key |
+| `translations.indexers` / `attributes` | `Localizer`, `_localizer`, `localizer`, `L`, `Resources` / `i18nKey` | C# `Localizer["key"]` objects; TypeScript `<Trans i18nKey="key">` attributes |
+| `translations.maxFileBytes` | `2000000` | larger locale files are skipped |
+| `graphql.enabled` | `true` | Index GraphQL schemas and operations for `find_graphql` |
+| `graphql.exclude` | `(^\|/)(__generated__\|generated\|gql-generated)/\|\.generated\.` | Case-insensitive regex of paths skipped (generated code repeats every operation) |
+| `graphql.maxFileBytes` | `5000000` | larger schema files are skipped |
+| `services[]` | one service named after the working directory | `name`, `root` (relative to the YAML file), optional `ignoreDirs`, optional `docsDirs` (extra doc folders relative to the YAML file, e.g. a `docs/` next to `root`; their docs are stored as `../docs/x.md`, relative to `root`). `graphqlDirs` (extra folders, relative to the YAML file, whose `.graphql` / `.gql` files belong to the service, e.g. `backend/` holding the schema next to `root`; stored as `../backend/schema.graphql`; watched too). Docs are only crawled under `root` and `docsDirs` (and `--watch` watches both); `docs.folders[].path` only sets a relevance multiplier and may match the stored path (`../docs/x.md`) or the absolute path |
 
 ## What stays outside YAML
 

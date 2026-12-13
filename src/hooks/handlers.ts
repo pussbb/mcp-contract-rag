@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { createPool, ensureSchema, findFiles, listServiceSummaries, recordToolUsage, searchExports, streamSymbols, type Contract } from '../db/index.js';
+import { createPool, ensureSchema, findFiles, listServiceSummaries, recordToolUsage, searchExports, searchGraphql, searchTranslations, streamSymbols, type Contract } from '../db/index.js';
 import { syncAll } from '../parser/indexer.js';
 import { unseen } from './seen.js';
 import { skillStatus } from './install.js';
@@ -84,7 +84,7 @@ export async function contextHook(event: HookEvent): Promise<string | null> {
 }
 
 /** What a Grep/Glob call is looking for, when it looks like a symbol or a file name. */
-export type NudgeTerm = { kind: 'symbol' | 'file'; term: string };
+export type NudgeTerm = { kind: 'symbol' | 'file' | 'text'; term: string };
 
 /**
  * Reads a Grep/Glob tool input and returns the symbol or file name it is after, or null for
@@ -95,7 +95,10 @@ export function nudgeTerm(toolName: string | undefined, input: unknown): NudgeTe
   if (typeof pattern !== 'string') return null;
   if (toolName === 'Grep') {
     const word = pattern.trim().replace(/^\\b|\\b$/g, '');
-    return /^[A-Za-z_$][\w$]{2,}$/.test(word) ? { kind: 'symbol', term: word } : null;
+    if (/^[A-Za-z_$][\w$]{2,}$/.test(word)) return { kind: 'symbol', term: word };
+    // A dotted key such as `impersonation.banner` (dots may be escaped in a regex) may be a translation key.
+    const dotted = word.replace(/\\\./g, '.');
+    return /^[A-Za-z_][\w-]*(\.[\w-]+)+$/.test(dotted) ? { kind: 'text', term: dotted } : null;
   }
   if (toolName === 'Glob') {
     const base = pattern.split('/').pop() ?? '';
@@ -123,10 +126,28 @@ export async function nudgeHook(event: HookEvent): Promise<string | null> {
   const pool = createPool();
   try {
     // No ensureSchema (hot path, see contextHook).
-    if (target.kind === 'symbol') {
+    if (target.kind === 'symbol' || target.kind === 'text') {
       const lines: string[] = [];
-      for await (const c of streamSymbols(pool, target.term, limit)) lines.push(`- ${c.name} [${c.type}] ${c.service}:${c.path} (usedBy ${c.usedBy})`);
-      if (!lines.length) return null;
+      if (target.kind === 'symbol') {
+        for await (const c of streamSymbols(pool, target.term, limit)) lines.push(`- ${c.name} [${c.type}] ${c.service}:${c.path} (usedBy ${c.usedBy})`);
+      }
+      if (!lines.length) {
+        // Not an export: it may be a translation key or a UI text.
+        const { hits } = await searchTranslations(pool, target.term, limit);
+        if (hits.length) {
+          await recordNudge(pool, event, target);
+          return [`contract-rag has translations matching "${target.term}":`,
+            ...hits.map((h) => `- ${h.service}: ${h.key} = ${JSON.stringify(h.values.en ?? Object.values(h.values)[0])} (${Object.keys(h.values).join(', ')}; used in ${h.usedCount} places)`),
+            'find_text returns the text in every language and the source lines that use the key, with no grep. Tools are deferred: load first with ToolSearch `select:mcp__contract-rag__find_text`.'].join('\n');
+        }
+        const gql = await searchGraphql(pool, target.term, limit);
+        if (!gql.definitions.length && !gql.usedIn.length) return null;
+        await recordNudge(pool, event, target);
+        return [`contract-rag has GraphQL names matching "${target.term}":`,
+          ...gql.definitions.slice(0, limit).map((d) => `- ${d.service}: ${d.parent ? `${d.parent}.` : ''}${d.name}${d.type ? `: ${d.type}` : ''} (${d.path}:${d.line})`),
+          `selected or declared in ${gql.usedCount} operation places.`,
+          'find_graphql returns the schema definition and every operation (file:line) that uses it, with no grep. Tools are deferred: load first with ToolSearch `select:mcp__contract-rag__find_graphql`.'].join('\n');
+      }
       await recordNudge(pool, event, target);
       return [`contract-rag knows "${target.term}" (exact export match):`, ...lines,
         'find_symbol gives the signature, get_imports the importers, get_field_usage the files that read a field of an export, with no grep. Grep only for calls of standalone functions and line numbers.', LOAD_TOOLS].join('\n');

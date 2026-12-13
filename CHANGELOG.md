@@ -8,10 +8,13 @@
 - List results that hit the row cap come back as `{truncated, max, results}` instead of a bare array.
 - `search_documents` returns snippets (top 5 by default, `docs.resultLimit`) instead of full document text.
 - `install-hooks` no longer installs the `PreToolUse` sync hook; the MCP server syncs the index itself (`sync.onToolCall`, `sync.minIntervalMs`). Re-running `install-hooks` removes the old entry.
-- Database schema version 9 (adds a lowercase name index); applied automatically.
+- Database schema version 11 (lowercase name index, translation and GraphQL tables); applied automatically.
 
 ### Added
 
+- `find_graphql` tool and GraphQL index: schema types, fields and enum values from `.graphql`/`.gql` files, and the fields and variables selected by operations in those files and in `gql`/`graphql` templates (TypeScript) and `gql("""...""")` (Python), with file and line. Settings under `graphql:`, and `services[].graphqlDirs` for schemas outside the service root; generated folders are excluded. New dependency `graphql`.
+- `find_text` also reads conditional keys: `t(cond ? 'a.b' : 'c.d')` records both.
+- `find_text` tool and translation index: locale files (JSON, gettext `.po`, .NET `.resx`) as key -> text per language, plus the source lines using each key (`t()`/`i18nKey` in TS, `_()`/`gettext` in Python, `Localizer[]`/`GetString` in C#). Settings under `translations:`. Schema version 10. The Grep nudge points at it for dotted key patterns.
 - Hooks: `nudge` (`PreToolUse` on Grep/Glob points at indexed symbols and files), `session` (`SessionStart` syncs and summarizes the index, warns about an outdated skill). Both skip hints already shown in the session.
 - All tools declare read-only annotations and titles; `install-hooks --allow-tools` adds the permission rule.
 - `find_symbol` returns the first importers inline and falls back to case-insensitive and prefix matches.

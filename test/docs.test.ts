@@ -26,7 +26,7 @@ describe('document extraction', () => {
     writeFileSync(path.join(repo, 'docs', 'architecture.md'), '# arch');
     writeFileSync(path.join(repo, 'docs', 'deep', 'lazy.md'), '# lazy');
     const root = path.join(repo, 'src');
-    const cfg = { name: 's', root, ignoreDirs: [], docsDirs: [path.join(repo, 'docs'), path.join(repo, 'missing')] };
+    const cfg = { name: 's', root, ignoreDirs: [], graphqlDirs: [], docsDirs: [path.join(repo, 'docs'), path.join(repo, 'missing')] };
     assert.deepEqual(await crawlServiceDocs(root, cfg), ['../docs/architecture.md', '../docs/deep/lazy.md', 'inner.md']);
     assert.deepEqual(await crawlServiceDocs(root, { ...cfg, docsDirs: [] }), ['inner.md']);
   });

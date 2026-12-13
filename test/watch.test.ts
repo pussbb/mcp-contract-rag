@@ -60,7 +60,7 @@ test('watchServices also watches docsDirs outside the root and skips missing one
   const repo = mkdtempSync(path.join(tmpdir(), 'watch-docs-'));
   mkdirSync(path.join(repo, 'src'));
   mkdirSync(path.join(repo, 'docs'));
-  const service = { name: 's', root: path.join(repo, 'src'), ignoreDirs: [], docsDirs: [path.join(repo, 'docs'), path.join(repo, 'missing')] };
+  const service = { name: 's', root: path.join(repo, 'src'), ignoreDirs: [], graphqlDirs: [], docsDirs: [path.join(repo, 'docs'), path.join(repo, 'missing')] };
   let calls = 0;
   const stop = watchServices([service], async () => { calls++; }, 20);
   try {

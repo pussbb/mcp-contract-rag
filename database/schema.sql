@@ -149,3 +149,71 @@ CREATE INDEX IF NOT EXISTS idx_docs_name_trgm ON codebase_docs USING gin (file_n
 
 -- Index for folder multiplier
 CREATE INDEX IF NOT EXISTS idx_docs_folder_multiplier ON codebase_docs (folder_multiplier DESC);
+
+-- Translations: locale JSON files flattened to one row per key and language, so an agent can find a key or a visible text without grep.
+CREATE TABLE IF NOT EXISTS codebase_translation_files (
+    service_name TEXT NOT NULL,
+    file_path    TEXT NOT NULL,
+    locale       TEXT NOT NULL,
+    namespace    TEXT NOT NULL DEFAULT '',
+    content_hash TEXT NOT NULL,
+    size_bytes   BIGINT,
+    mtime_ms     BIGINT,
+    CONSTRAINT codebase_translation_files_pk PRIMARY KEY (service_name, file_path)
+);
+
+CREATE TABLE IF NOT EXISTS codebase_translations (
+    service_name TEXT NOT NULL,
+    file_path    TEXT NOT NULL,
+    locale       TEXT NOT NULL,
+    namespace    TEXT NOT NULL DEFAULT '',
+    key          TEXT NOT NULL,
+    value        TEXT NOT NULL,
+    CONSTRAINT codebase_translations_pk PRIMARY KEY (service_name, file_path, key),
+    CONSTRAINT fk_translation_file FOREIGN KEY (service_name, file_path)
+        REFERENCES codebase_translation_files (service_name, file_path) ON DELETE CASCADE
+);
+
+-- Source lines that ask for a key (`t('a.b')`). `dynamic`: the key is the fixed start of a template literal.
+CREATE TABLE IF NOT EXISTS codebase_translation_usage (
+    service_name TEXT NOT NULL,
+    file_path    TEXT NOT NULL,
+    key          TEXT NOT NULL,
+    line         INT NOT NULL,
+    dynamic      BOOLEAN NOT NULL DEFAULT FALSE,
+    CONSTRAINT codebase_translation_usage_pk PRIMARY KEY (service_name, file_path, key, line),
+    CONSTRAINT fk_translation_usage_file FOREIGN KEY (service_name, file_path)
+        REFERENCES codebase_files (service_name, file_path) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_translations_key_trgm ON codebase_translations USING gin (key gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_translations_value_trgm ON codebase_translations USING gin (value gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_translations_key ON codebase_translations (service_name, key);
+CREATE INDEX IF NOT EXISTS idx_translation_usage_key ON codebase_translation_usage (service_name, key);
+
+-- GraphQL names: schema types/fields/enum values (SDL files) and the fields/variables used by operations
+-- (.graphql files and gql/graphql templates in source). file_path has no FK: it is a .graphql file or a source file.
+CREATE TABLE IF NOT EXISTS codebase_graphql_files (
+    service_name TEXT NOT NULL,
+    file_path    TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    size_bytes   BIGINT,
+    mtime_ms     BIGINT,
+    CONSTRAINT codebase_graphql_files_pk PRIMARY KEY (service_name, file_path)
+);
+
+CREATE TABLE IF NOT EXISTS codebase_graphql (
+    service_name TEXT NOT NULL,
+    file_path    TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    parent       TEXT NOT NULL DEFAULT '',
+    name         TEXT NOT NULL,
+    type         TEXT NOT NULL DEFAULT '',
+    op           TEXT NOT NULL DEFAULT '',
+    line         INT NOT NULL,
+    description  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_graphql_name ON codebase_graphql (service_name, lower(name));
+CREATE INDEX IF NOT EXISTS idx_graphql_name_trgm ON codebase_graphql USING gin (name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_graphql_file ON codebase_graphql (service_name, file_path);

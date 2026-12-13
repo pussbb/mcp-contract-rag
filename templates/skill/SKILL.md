@@ -5,7 +5,7 @@ description: Use BEFORE Grep, Glob, find, ls or cat to locate a symbol, file, im
 
 # contract-rag
 
-The `contract-rag` MCP server indexes the exported interfaces of this codebase. Its tools are deferred: load them first with `ToolSearch` query `select:mcp__contract-rag__list_services,mcp__contract-rag__find_file,mcp__contract-rag__find_symbol,mcp__contract-rag__get_imports,mcp__contract-rag__get_field_usage,mcp__contract-rag__list_file_exports,mcp__contract-rag__match_internal_utilities,mcp__contract-rag__search_documents,mcp__contract-rag__find_dead_code`.
+The `contract-rag` MCP server indexes the exported interfaces of this codebase. Its tools are deferred: load them first with `ToolSearch` query `select:mcp__contract-rag__list_services,mcp__contract-rag__find_file,mcp__contract-rag__find_symbol,mcp__contract-rag__get_imports,mcp__contract-rag__get_field_usage,mcp__contract-rag__list_file_exports,mcp__contract-rag__match_internal_utilities,mcp__contract-rag__search_documents,mcp__contract-rag__find_dead_code,mcp__contract-rag__find_text,mcp__contract-rag__find_graphql`.
 
 ## Indexed services
 
@@ -22,6 +22,8 @@ Indexed languages: TypeScript/JavaScript, Python and C#. `type` values: `functio
 | Question | Tool |
 |---|---|
 | Is there already a helper for X? (before writing new code) | `match_internal_utilities` (plain words; add `type` for hooks/interfaces/enums) |
+| Which text does translation key `a.b` have in each language, where is a key used, which keys contain the text "Save changes"? | `find_text` (a key or visible text; lists languages, missing ones and `usedIn` file:line) |
+| Where is GraphQL field `x` defined in the schema, which operations select it, which operations declare variable `$y`? | `find_graphql` (`x`, `Type.x`, a type or enum value; returns definitions and `usedIn` file:line) |
 | Where is a symbol defined, what is its signature, who imports it? | `find_symbol` (exact name; includes `usedBy` and first `importers`) |
 | Is there a file called roughly X? What is in this folder? | `find_file` (`query`, or `service` + `prefix`) |
 | What does this file export? | `list_file_exports` |

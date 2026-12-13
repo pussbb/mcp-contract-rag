@@ -173,6 +173,32 @@ const schema = z.object({
       enabled: bool.default(true),
     })).default([]),
   }).prefault({}),
+  translations: z.object({
+    /** Index locale files (JSON, gettext `.po`, .NET `.resx`: key -> text per language) and the source lines that use each key, for `find_text`. */
+    enabled: bool.default(true),
+    /** Regular expression (case-insensitive) a `.json` path relative to the service root must match to count as a locale file (`.po` and `.resx` files always count). */
+    pattern: z.string().default('(^|/)(locales?|i18n|translations?|langs?|languages?|messages|intl)/'),
+    /** Per language, function names whose first string argument is a translation key: `t('a.b')`, `i18n.t('a.b')`, `_("a.b")`, `GetString("a.b")`. */
+    functions: z.object({
+      typescript: z.array(z.string()).default(['t', '$t', 'translate']),
+      python: z.array(z.string()).default(['_', 'gettext', 'gettext_lazy', 'ngettext', 'pgettext', 't']),
+      csharp: z.array(z.string()).default(['GetString', 'T', 'Translate']),
+    }).prefault({}),
+    /** C# localizer objects read with an indexer: `Localizer["a.b"]`, `_localizer["a.b"]`. */
+    indexers: z.array(z.string()).default(['Localizer', '_localizer', 'localizer', 'L', 'Resources']),
+    /** JSX/template attributes holding a key (TypeScript): `<Trans i18nKey="a.b" />`. */
+    attributes: z.array(z.string()).default(['i18nKey']),
+    /** Locale files larger than this many bytes are skipped. */
+    maxFileBytes: int.default(2_000_000),
+  }).prefault({}),
+  graphql: z.object({
+    /** Index GraphQL schemas (`.graphql`, `.gql`) and the operations in them and in `gql`/`graphql` templates, for `find_graphql`. */
+    enabled: bool.default(true),
+    /** Regular expression (case-insensitive) of paths to skip, generated code by default: it repeats every operation. */
+    exclude: z.string().default('(^|/)(__generated__|generated|gql-generated)/|\\.generated\\.'),
+    /** Schema and operation files larger than this many bytes are skipped. */
+    maxFileBytes: int.default(5_000_000),
+  }).prefault({}),
   services: z.array(z.object({
     name: z.string().min(1),
     /** Relative to the config file. */
@@ -181,6 +207,8 @@ const schema = z.object({
     ignoreDirs: z.array(z.string()).default([]),
     /** Extra directories (relative to the config file) whose docs belong to this service, e.g. a `docs/` folder next to `root`. Indexed paths stay relative to `root`, so they look like `../docs/guide.md`. */
     docsDirs: z.array(z.string()).default([]),
+    /** Extra directories (relative to the config file) whose `.graphql` / `.gql` files belong to this service, e.g. a `backend/` folder with the schema next to `root`. Indexed paths stay relative to `root`, so they look like `../backend/schema.graphql`. */
+    graphqlDirs: z.array(z.string()).default([]),
   })).default([]),
 });
 
@@ -195,6 +223,8 @@ export interface ServiceConfig {
   ignoreDirs: string[];
   /** Absolute directories with extra docs for this service. */
   docsDirs: string[];
+  /** Absolute directories with extra GraphQL files for this service. */
+  graphqlDirs: string[];
 }
 
 /** Replaces ${VAR} and ${VAR:-default} in every string value. */
@@ -219,8 +249,8 @@ export function loadConfig(file = path.resolve(process.env.CONTRACT_RAG_CONFIG ?
   const cfg = parsed.data;
   const baseDir = exists ? path.dirname(file) : process.cwd();
   const services: ServiceConfig[] = cfg.services.length
-    ? cfg.services.map((s) => ({ name: s.name, root: path.resolve(baseDir, s.root), ignoreDirs: s.ignoreDirs, docsDirs: s.docsDirs.map((d) => path.resolve(baseDir, d)) }))
-    : [{ name: path.basename(baseDir), root: baseDir, ignoreDirs: [], docsDirs: [] }];
+    ? cfg.services.map((s) => ({ name: s.name, root: path.resolve(baseDir, s.root), ignoreDirs: s.ignoreDirs, docsDirs: s.docsDirs.map((d) => path.resolve(baseDir, d)), graphqlDirs: s.graphqlDirs.map((d) => path.resolve(baseDir, d)) }))
+    : [{ name: path.basename(baseDir), root: baseDir, ignoreDirs: [], docsDirs: [], graphqlDirs: [] }];
   return {
     ...cfg,
     file: exists ? file : null,

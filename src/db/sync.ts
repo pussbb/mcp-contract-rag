@@ -101,12 +101,20 @@ export async function deleteFiles(client: pg.PoolClient, service: string, paths:
 /** Delete all data for a specific service (files, exports, edges, dependencies). */
 export async function deleteService(client: pg.PoolClient, service: string): Promise<void> {
   await client.query('DELETE FROM codebase_files WHERE service_name = $1', [service]);
+  await client.query('DELETE FROM codebase_translation_files WHERE service_name = $1', [service]);
+  await client.query('DELETE FROM codebase_graphql WHERE service_name = $1', [service]);
+  await client.query('DELETE FROM codebase_graphql_files WHERE service_name = $1', [service]);
+  await client.query('DELETE FROM codebase_meta WHERE key = $1', [`graphql_scan:${service}`]);
+  await client.query('DELETE FROM codebase_meta WHERE key = $1', [`translation_scan:${service}`]);
 }
 
 /** Delete all data from all tables (reset entire database). */
 export async function deleteAll(client: pg.PoolClient): Promise<void> {
   await client.query('DELETE FROM codebase_tool_usage');
   await client.query('DELETE FROM codebase_files'); // cascades to exports, edges, deps
+  await client.query('DELETE FROM codebase_translation_files');
+  await client.query('DELETE FROM codebase_graphql');
+  await client.query('DELETE FROM codebase_graphql_files');
   await client.query('DELETE FROM codebase_meta');
 }
 

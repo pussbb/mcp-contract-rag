@@ -5,3 +5,5 @@ export { recordToolUsage, usageSummary, type ToolUsage, type UsageSummaryRow } f
 export { streamRows } from './stream.js';
 export * from './sync.js';
 export * from './docs.js';
+export * from './translations.js';
+export * from './graphql.js';

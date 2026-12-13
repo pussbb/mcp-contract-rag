@@ -12,12 +12,18 @@ import {
   replaceEdges, replaceExports, replaceExternalDeps, replaceFieldUsage, upsertFiles,
   type DependencyRecord, type EdgeRecord, type ExportRecord, type FieldUsageRecord, type FileRecord, type StoredFile,
   loadStoredDocs, upsertDocs, deleteDocs, type DocRecord,
+  loadStoredTranslationFiles, deleteTranslationFiles, replaceTranslationFiles, replaceTranslationUsage, getUsageScanState, setUsageScanState,
+  type TranslationFileRecord, type TranslationUsageRecord,
+  loadStoredGraphqlFiles, replaceGraphqlFiles, replaceGraphqlRows, pruneGraphql, getGraphqlScanState, setGraphqlScanState,
+  type GraphqlFileRecord, type GraphqlRowRecord,
 } from '../db/index.js';
 import { analyzeDotnet, packageForNamespace, resolveDotnetEdges } from './dotnet.js';
 import { runExtractor } from './external.js';
 import { analyzeSource, type Analysis } from './extract.js';
 import { createResolver, externalPackage, type Resolver } from './resolve.js';
 import { crawlDocs, extractDocs, getChangedDocPaths } from './docs.js';
+import { findEmbeddedGraphql, GRAPHQL_EXTENSIONS, graphqlScanSignature, isGraphqlFile, isGraphqlSource, parseGraphqlText } from './graphql.js';
+import { findTranslationUsages, isTranslationFile, TRANSLATION_EXTENSIONS, parseLocaleFile, usageScanSignature } from './translations.js';
 
 const PY_EXTRACTOR = srcPath('parser', 'python', 'extract.py');
 
@@ -285,6 +291,8 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
       await upsertFiles(client, name, touched.map(record));
       if (!changed.length && !removed.length) {
         await syncDocs(client, name, root, service, log); // docs can change without any code change
+        await syncTranslations(client, service, rels, texts, changed, log);
+        await syncGraphql(client, service, rels, texts, changed, log);
         return stats;
       }
 
@@ -346,6 +354,8 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
 
       // Sync documentation files
       await syncDocs(client, name, root, service, log);
+      await syncTranslations(client, service, rels, texts, changed, log);
+      await syncGraphql(client, service, rels, texts, changed, log);
 
       return stats;
     });
@@ -395,6 +405,134 @@ async function syncDocs(client: pg.PoolClient, service: string, root: string, cf
   const docRecords: DocRecord[] = extracted.map((d) => ({ ...d, service }));
 
   await upsertDocs(client, service, docRecords);
+}
+
+/**
+ * Locale files (key -> text per language) and the source lines that use each key. Locale files are skipped by
+ * size + mtime then MD5 like source files. Usages are rescanned for changed source files only, or for all of them
+ * the first time and whenever `translations.functions` / `attributes` change.
+ */
+async function syncTranslations(
+  client: pg.PoolClient,
+  service: ServiceConfig,
+  sources: string[],
+  texts: Map<string, string>,
+  changed: string[],
+  log: (m: string) => void,
+): Promise<void> {
+  const { name, root } = service;
+  if (!config.translations.enabled) return;
+
+  const localeRels = await walkFiles(root, service.ignoreDirs, (n) => TRANSLATION_EXTENSIONS.includes(path.extname(n).toLowerCase()))
+    .then((all) => all.filter(isTranslationFile));
+  const stored = await loadStoredTranslationFiles(client, name);
+  const removed = [...stored.keys()].filter((p) => !localeRels.includes(p));
+  const records: TranslationFileRecord[] = [];
+  await mapLimit(localeRels, IO_CONCURRENCY, async (rel) => {
+    const abs = path.join(root, rel);
+    const st = await stat(abs);
+    const size = st.size;
+    const mtime = Math.floor(st.mtimeMs);
+    const prev = stored.get(rel);
+    if (size > config.translations.maxFileBytes) {
+      log(`translations: ${rel} is ${size} bytes, over translations.maxFileBytes, skipped`);
+      if (prev) removed.push(rel);
+      return;
+    }
+    if (config.sync.mtimePrecheck && prev && prev.size === size && prev.mtime === mtime) return;
+    const text = await readFile(abs, 'utf8');
+    const hash = md5(text);
+    if (prev?.hash === hash) {
+      return;
+    }
+    const parsed = parseLocaleFile(rel, text);
+    if (!parsed) {
+      if (prev) removed.push(rel);
+      return;
+    }
+    records.push({ path: rel, hash, size, mtime, ...parsed });
+  });
+  await deleteTranslationFiles(client, name, removed);
+  await replaceTranslationFiles(client, name, records);
+  if (records.length || removed.length) log(`Syncing translations: ${records.length} locale files changed, ${removed.length} removed`);
+
+  const signature = usageScanSignature();
+  const rescan = (await getUsageScanState(client, name)) !== signature;
+  const changedSet = new Set(changed);
+  const scan = sources.filter((rel) => languageOf(rel) !== null && (rescan || changedSet.has(rel)));
+  if (!scan.length && !rescan) return;
+  const rows: TranslationUsageRecord[] = [];
+  await mapLimit(scan, IO_CONCURRENCY, async (rel) => {
+    const text = texts.get(rel) ?? (await readFile(path.join(root, rel), 'utf8'));
+    for (const u of findTranslationUsages(text, languageOf(rel)!)) rows.push({ path: rel, ...u });
+  });
+  await replaceTranslationUsage(client, name, scan, rows);
+  if (rescan) await setUsageScanState(client, name, signature);
+}
+
+/**
+ * GraphQL names: schema and operation files (`.graphql`, hash-tracked like locale files) and the `gql`/`graphql`
+ * templates embedded in changed TypeScript and Python files. Embedded documents are rescanned for all files the
+ * first time and when `graphql.*` settings change. Rows of deleted files are pruned.
+ */
+async function syncGraphql(
+  client: pg.PoolClient,
+  service: ServiceConfig,
+  sources: string[],
+  texts: Map<string, string>,
+  changed: string[],
+  log: (m: string) => void,
+): Promise<void> {
+  const { name, root } = service;
+  if (!config.graphql.enabled) return;
+
+  const isGql = (n: string) => GRAPHQL_EXTENSIONS.includes(path.extname(n).toLowerCase());
+  const found = new Set((await walkFiles(root, service.ignoreDirs, isGql)));
+  for (const dir of service.graphqlDirs) {
+    const extra = await walkFiles(dir, service.ignoreDirs, isGql).catch((err: unknown) => {
+      log(`${name}: graphqlDirs entry ${dir} is not readable, skipped: ${describeError(err)}`);
+      return [] as string[];
+    });
+    for (const rel of extra) found.add(toPosix(path.relative(root, path.join(dir, rel))));
+  }
+  const gqlRels = [...found].sort().filter(isGraphqlFile);
+  const stored = await loadStoredGraphqlFiles(client, name);
+  const records: GraphqlFileRecord[] = [];
+  await mapLimit(gqlRels, IO_CONCURRENCY, async (rel) => {
+    const st = await stat(path.join(root, rel));
+    const prev = stored.get(rel);
+    const size = st.size;
+    const mtime = Math.floor(st.mtimeMs);
+    if (size > config.graphql.maxFileBytes) {
+      log(`graphql: ${rel} is ${size} bytes, over graphql.maxFileBytes, skipped`);
+      return;
+    }
+    if (config.sync.mtimePrecheck && prev && prev.size === size && prev.mtime === mtime) return;
+    const text = await readFile(path.join(root, rel), 'utf8');
+    const hash = md5(text);
+    if (prev?.hash === hash) return;
+    const rows = parseGraphqlText(text);
+    if (!rows) log(`graphql: ${rel} is not valid GraphQL, skipped`);
+    records.push({ path: rel, hash, size, mtime, rows: rows ?? [] });
+  });
+  await replaceGraphqlFiles(client, name, records);
+  if (records.length) log(`Syncing graphql: ${records.length} schema/operation files changed`);
+
+  const signature = graphqlScanSignature();
+  const rescan = (await getGraphqlScanState(client, name)) !== signature;
+  const changedSet = new Set(changed);
+  const scan = sources.filter((rel) => {
+    const lang = languageOf(rel);
+    return (lang === 'typescript' || lang === 'python') && isGraphqlSource(rel) && (rescan || changedSet.has(rel));
+  });
+  const rows: GraphqlRowRecord[] = [];
+  await mapLimit(scan, IO_CONCURRENCY, async (rel) => {
+    const text = texts.get(rel) ?? (await readFile(path.join(root, rel), 'utf8'));
+    for (const r of findEmbeddedGraphql(text, languageOf(rel)!)) rows.push({ path: rel, ...r });
+  });
+  await replaceGraphqlRows(client, name, scan, rows);
+  await pruneGraphql(client, name, [...sources, ...gqlRels]);
+  if (rescan) await setGraphqlScanState(client, name, signature);
 }
 
 /** Sync every configured service over one shared pool. */
@@ -477,7 +615,7 @@ export async function runIndexCli(argv: string[]): Promise<void> {
 
   // Normal sync
   let services = config.services;
-  if (args.root) services = [{ name: args.service ?? path.basename(path.resolve(args.root)), root: path.resolve(args.root), ignoreDirs: [], docsDirs: [] }];
+  if (args.root) services = [{ name: args.service ?? path.basename(path.resolve(args.root)), root: path.resolve(args.root), ignoreDirs: [], docsDirs: [], graphqlDirs: [] }];
   else if (args.service) services = services.filter((s) => s.name === args.service);
   try {
     console.log(await syncAll({ services, log: (m) => console.error(m) }));
