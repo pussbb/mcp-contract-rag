@@ -58,6 +58,8 @@ describe('document extraction', () => {
   it('drops weak hits below the minimum rank, and keeps everything when it is 0', () => {
     const hits = [{ rank: 0.4 }, { rank: 0.025 }, { rank: 0.0203 }];
     assert.deepEqual(withMinRank(hits, 0.025), [{ rank: 0.4 }, { rank: 0.025 }]);
+    const mixed = [{ rank: 0, matchedAll: true }, { rank: 0.01, matchedAll: false }];
+    assert.deepEqual(withMinRank(mixed, 0.025), [{ rank: 0, matchedAll: true }]); // every word matched: kept
     assert.equal(withMinRank(hits, 0), hits);
     assert.deepEqual(withMinRank(hits, 1), []);
   });

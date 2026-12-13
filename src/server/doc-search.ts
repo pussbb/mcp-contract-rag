@@ -31,9 +31,13 @@ export async function searchDocuments(query: string, pool: any, service?: string
   return { query, ...(mode ? { triage: mode } : {}), results };
 }
 
-/** Drops weak full-text hits before the model sees them: it rarely answers "none", so junk would be picked. */
-export function withMinRank<T extends { rank: number }>(results: T[], minRank: number): T[] {
-  return minRank > 0 ? results.filter((r) => r.rank >= minRank) : results;
+/**
+ * Drops weak full-text hits before the model sees them: it rarely answers "none", so junk would be picked.
+ * A document that matched every word of a multi-word query stays whatever its rank, because `ts_rank`
+ * of words far apart in a long document is near 0 although the match is real.
+ */
+export function withMinRank<T extends { rank: number; matchedAll?: boolean }>(results: T[], minRank: number): T[] {
+  return minRank > 0 ? results.filter((r) => r.matchedAll || r.rank >= minRank) : results;
 }
 
 interface DocumentResult {

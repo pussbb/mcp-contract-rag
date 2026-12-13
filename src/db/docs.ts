@@ -27,6 +27,8 @@ export interface SearchResult {
   snippet: string;
   language: string;
   rank: number;
+  /** True when the query had several words and the document matched all of them. Such a hit is real whatever its rank: `ts_rank` of distant words is near 0. */
+  matchedAll: boolean;
 }
 
 /** Load stored document metadata for a service. */
@@ -114,11 +116,11 @@ export async function searchDocs(
   const terms = (stems as { w: string; stem: string | null }[]).map((r) => wordPrefixes({ word: r.w, stem: r.stem })).filter((t) => t !== null);
   if (!terms.length) return [];
   const all = await searchDocsWith(pool, terms, '&&', limit, service);
-  if (all.length || terms.length === 1) return all;
-  return searchDocsWith(pool, terms, '||', limit, service);
+  if (all.length || terms.length === 1) return all.map((r) => ({ ...r, matchedAll: terms.length > 1 }));
+  return (await searchDocsWith(pool, terms, '||', limit, service)).map((r) => ({ ...r, matchedAll: false }));
 }
 
-async function searchDocsWith(pool: pg.Pool, terms: { stemmed: string; raw?: string }[], op: '&&' | '||', limit: number, service?: string): Promise<SearchResult[]> {
+async function searchDocsWith(pool: pg.Pool, terms: { stemmed: string; raw?: string }[], op: '&&' | '||', limit: number, service?: string): Promise<Omit<SearchResult, 'matchedAll'>[]> {
   const params: (string | number)[] = [];
   // Each word is `english` (stemmed, then prefix) OR `simple` (the shortened stem, used as is against stored stems).
   const parts = terms.map((t) => {
