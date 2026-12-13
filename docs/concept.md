@@ -57,4 +57,4 @@ Claude Code prompt
 
 - `src/parser/indexer.js`: file crawl, MD5 hashing, Babel export extraction.
 - `src/server/resources.js`: dynamic JSON resource handlers.
-- `src/triage/`: LM Studio client with fallback.
+- `src/triage/`: LLM client (LM Studio / OpenAI-compatible / Anthropic) with fallback.

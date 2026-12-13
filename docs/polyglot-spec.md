@@ -88,4 +88,4 @@ yarn index                       # or: yarn index --service=NAME --root=../app
 yarn start                       # MCP server on stdio (.mcp.json registers it for Claude Code)
 ```
 
-The `triage:` section of the YAML (also settable through `LM_STUDIO_URL`, `LM_STUDIO_MODEL`, `TRIAGE_ENABLED` via `${...}`) controls the triage tier; with LM Studio offline the tool returns `"triage": "fallback"` and the ranked database rows.
+The `triage:` section of the YAML (also settable through `LM_STUDIO_URL`, `LM_STUDIO_MODEL`, `TRIAGE_ENABLED` via `${...}`) controls the triage tier (`provider: openai | anthropic`, `url`, `model`, `apiKey`; see `configuration.md`); with the model offline the tool returns `"triage": "fallback"` and the ranked database rows.

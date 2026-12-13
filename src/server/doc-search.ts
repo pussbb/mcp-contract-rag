@@ -1,7 +1,8 @@
 import { config } from '../config.js';
 import { logError } from '../log.js';
 import { searchDocs, type SearchResult } from '../db/docs.js';
-import { httpError, modelBreaker } from '../triage/lmstudio.js';
+import { describeTriage, selectIndexes } from '../triage/client.js';
+import { modelBreaker } from '../triage/lmstudio.js';
 
 /**
  * Search documentation with PostgreSQL full-text search and local AI relevance scoring.
@@ -97,52 +98,16 @@ async function triageDocs(query: string, results: SearchResult[]): Promise<Triag
       .map((d, i) => `[${i}] ${d.path}\n${d.content}`)
       .join('\n\n---\n\n');
 
-    const res = await fetch(`${config.triage.url}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      signal: AbortSignal.timeout(config.triage.timeoutMs),
-      body: JSON.stringify({
-        model: config.triage.model,
-        temperature: 0,
-        messages: [
-          {
-            role: 'system',
-            content: `You pick documentation that answers a search query. Each candidate shows the document's path, its opening and the passage that matched. Return the indexes of the documents that really answer the query, best first, at most 5. Skip documents that only share words with the query. If none answers it, return an empty list. Answer only with JSON: {"selected":[0,1]}`,
-          },
-          { role: 'user', content: `Query: ${query}\n\nDocuments:\n${list}` },
-        ],
-        response_format: {
-          type: 'json_schema',
-          json_schema: {
-            name: 'selection',
-            strict: true,
-            schema: {
-              type: 'object',
-              properties: { selected: { type: 'array', items: { type: 'integer' } } },
-              required: ['selected'],
-              additionalProperties: false,
-            },
-          },
-        },
-      }),
-    });
-
-    if (!res.ok) throw await httpError(res);
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-    const parsed: unknown = JSON.parse(data.choices?.[0]?.message?.content ?? '');
-    const selected = (parsed as { selected?: unknown }).selected;
-    if (!Array.isArray(selected)) throw new Error('malformed triage response');
-
-    const seen = new Set<number>();
-    for (const i of selected) {
-      if (Number.isInteger(i) && i >= 0 && i < docs.length) seen.add(i as number);
-    }
+    const seen = new Set(await selectIndexes({
+      system: `You pick documentation that answers a search query. Each candidate shows the document's path, its opening and the passage that matched. Return the indexes of the documents that really answer the query, best first, at most 5. Skip documents that only share words with the query. If none answers it, return an empty list. Answer only with JSON: {"selected":[0,1]}`,
+      user: `Query: ${query}\n\nDocuments:\n${list}`,
+    }, docs.length));
 
     modelBreaker.succeed();
     return { mode: 'llm', contracts: docs.filter((d) => seen.has(d.id)) };
   } catch (err) {
     modelBreaker.fail();
-    logError(`doc triage skipped (model ${config.triage.model} at ${config.triage.url})`, err);
+    logError(`doc triage skipped (${describeTriage()})`, err);
     return { mode: 'fallback', contracts: docs };
   }
 }

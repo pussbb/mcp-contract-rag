@@ -22,7 +22,21 @@ database:
 | `database.url` | local docker Postgres | connection string |
 | `database.schema` | `contract_rag` | PostgreSQL schema holding all tables. Created on first use; must be a plain identifier. Use a different schema per environment or project to share one database |
 | `database.poolSize` | `4` | pg pool size |
-| `triage.enabled` / `url` / `model` / `timeoutMs` / `keep` | on, LM Studio on `:1234`, `local-model`, `8000`, `3` | Tier 2 local LLM; any failure falls back to ranked rows |
+| `triage.enabled` / `timeoutMs` / `keep` | on, `8000`, `3` | Tier 2 LLM that narrows the ranked rows; any failure falls back to the ranked rows |
+| `triage.provider` | `openai` | `openai`: any OpenAI-compatible `/chat/completions` endpoint (LM Studio, Ollama, OpenAI, OpenRouter, Azure). `anthropic`: the Anthropic Messages API (`/v1/messages`, a forced tool call returns the picks) |
+| `triage.url` / `model` | per provider: `http://localhost:1234/v1` + `local-model` (openai), `https://api.anthropic.com` + `claude-haiku-5-5` (anthropic) | API base URL and model name. For OpenAI itself use `url: https://api.openai.com/v1` and a model such as `gpt-4o-mini` |
+| `triage.apiKey` | none | Key for a hosted provider. When unset, `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` is used; a local server needs none. Put it in the environment or write `apiKey: ${ANTHROPIC_API_KEY}`, not a literal, so it stays out of the YAML. It is sent only to `url` |
+| `triage.temperature` | `0` | Sampling temperature; `null` omits it, for hosted models that accept only their default |
+
+**A hosted triage provider receives data from your index**: the ranked candidates' names, signatures and JSDoc descriptions for `match_internal_utilities`, and document openings and matching passages for `search_documents`. Never source bodies or whole files, but still your internal API surface and docs. Keep the default local server if that must not leave the machine. Example for Anthropic:
+
+```yaml
+triage:
+  provider: anthropic
+  model: claude-haiku-5-5
+  apiKey: ${ANTHROPIC_API_KEY}
+  timeoutMs: 20000
+```
 | `triage.cooldownMs` | `60000` | after a failed local-model call, skip the model for this long and return the ranked rows (0 disables); avoids waiting for `timeoutMs` on every call while LM Studio is down |
 | `search.perServiceMin` / `perServiceMinRelevance` | `1` / `3` | with several services, each service's best match (a name match, relevance >= 3) stays in the results even when a larger service outscores it; `0` disables. Does not apply when a `service` is given |
 | `search.tier1Limit` / `resourceLimit` | `12` / `50` | rows fetched before triage / rows in the high-priority resource |

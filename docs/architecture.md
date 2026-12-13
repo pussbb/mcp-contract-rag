@@ -21,7 +21,7 @@ mcp-contract-rag/
 ├── docs/architecture.md       # this file
 └── src/
     ├── parser/indexer.js      # crawl, MD5 skip, Babel AST extraction
-    ├── triage/                # LM Studio client + fallback
+    ├── triage/                # OpenAI-compatible / Anthropic client + fallback
     └── server/                # MCP tools + dynamic resources (resources.js)
 ```
 
@@ -55,9 +55,9 @@ Index state is kept aligned automatically, with no manual indexing step.
 For a call such as `match_internal_utilities(query: "currency conversion")`:
 
 1. **Tier 1, database scan.** Keyword match over code definitions. A `CASE WHEN` boosts local utility layers (`/utils/`, `/hooks/`). Return the top 12 rows.
-2. **Tier 2, compression.** The rows go to LM Studio (`http://localhost:1234/v1`) running a small local model (Qwen 2.5 Coder 3B/7B), which reads the signatures and descriptions.
+2. **Tier 2, compression.** The rows go to a small model that reads the signatures and descriptions: by default LM Studio (`http://localhost:1234/v1`) running a local model (Qwen 2.5 Coder 3B/7B), or any OpenAI-compatible endpoint, or the Anthropic API (`triage.provider`, see `configuration.md`). A hosted provider sees the candidates' signatures and descriptions, so the default stays local.
 3. **Contract return.** The model drops noise, stale interfaces and incompatible utilities, and returns the top 2-3 contracts to Claude Code.
-4. **Fallback.** If LM Studio is offline or out of memory, skip triage and return the raw, priority-ordered rows. The call never fails because of the LLM.
+4. **Fallback.** If the model is offline, out of memory, rate limited or rejects the key, skip triage and return the raw, priority-ordered rows. The call never fails because of the LLM.
 
 ### C. Dynamic JSON resources
 

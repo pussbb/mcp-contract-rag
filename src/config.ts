@@ -35,8 +35,19 @@ const schema = z.object({
   }).prefault({}),
   triage: z.object({
     enabled: bool.default(true),
-    url: z.string().default('http://localhost:1234/v1'),
-    model: z.string().default('local-model'),
+    /**
+     * `openai`: any OpenAI-compatible `/chat/completions` endpoint (LM Studio, Ollama, OpenAI, OpenRouter, Azure...).
+     * `anthropic`: the Anthropic Messages API (`/v1/messages`).
+     */
+    provider: z.enum(['openai', 'anthropic']).default('openai'),
+    /** API base URL. Defaults: `http://localhost:1234/v1` (openai, LM Studio), `https://api.anthropic.com` (anthropic). */
+    url: z.string().optional(),
+    /** Model name. Defaults: `local-model` (openai), `claude-haiku-5-5` (anthropic). */
+    model: z.string().optional(),
+    /** API key; falls back to OPENAI_API_KEY / ANTHROPIC_API_KEY. Not needed for a local server. Prefer `${ENV_VAR}` over a literal. */
+    apiKey: z.string().optional(),
+    /** Sampling temperature; `null` omits it (some hosted models reject any value but their default). */
+    temperature: z.number().min(0).max(2).nullable().default(0),
     timeoutMs: int.default(8000),
     /** After a failed model call, skip the model for this long (ms) and return the ranked rows. 0 disables. */
     cooldownMs: int.default(60000),
