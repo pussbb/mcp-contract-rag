@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { crawlServiceDocs } from '../src/parser/indexer.js';
-import { crawlDocs, detectLanguage, getChangedDocPaths } from '../src/parser/docs.js';
+import { crawlDocs, getFolderMultiplier, detectLanguage, getChangedDocPaths } from '../src/parser/docs.js';
 
 describe('document extraction', () => {
   it('finds documents whatever the case of their extension', async () => {
@@ -27,6 +27,13 @@ describe('document extraction', () => {
     const cfg = { name: 's', root, ignoreDirs: [], docsDirs: [path.join(repo, 'docs'), path.join(repo, 'missing')] };
     assert.deepEqual(await crawlServiceDocs(root, cfg), ['../docs/architecture.md', '../docs/deep/lazy.md', 'inner.md']);
     assert.deepEqual(await crawlServiceDocs(root, { ...cfg, docsDirs: [] }), ['inner.md']);
+  });
+
+  it('matches folder patterns against the stored path or the absolute path', () => {
+    const folders = [{ path: '/repo/docs', multiplier: 2, enabled: true }, { path: 'guides/', multiplier: 3, enabled: true }, { path: 'off', multiplier: 9, enabled: false }];
+    assert.equal(getFolderMultiplier('../docs/a.md', '/repo/docs/a.md', folders), 2);
+    assert.equal(getFolderMultiplier('guides/b.md', '/repo/src/guides/b.md', folders), 3);
+    assert.equal(getFolderMultiplier('off/c.md', '/repo/src/off/c.md', folders), 1);
   });
 
   it('does not classify newly added documents as changed', () => {

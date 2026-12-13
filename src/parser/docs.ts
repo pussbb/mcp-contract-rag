@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config.js';
+import { logError } from '../log.js';
 import type { DocRecord, StoredDoc } from '../db/docs.js';
 
 const DOC_EXTENSIONS = config.docs.extensions;
@@ -24,14 +25,16 @@ export function detectLanguage(file: string): string {
   return 'unknown';
 }
 
-/** Calculate folder multiplier based on configured folder patterns. */
-function getFolderMultiplier(filePath: string): number {
-  const lowerPath = filePath.toLowerCase();
-  for (const folder of config.docs.folders) {
+/**
+ * Folder multiplier from the configured patterns (case-insensitive substring). A pattern matches the stored
+ * path (relative to the service root) or the absolute path, so it works for docs outside the root too.
+ */
+export function getFolderMultiplier(relPath: string, absPath: string, folders = config.docs.folders): number {
+  const candidates = [relPath, absPath.split(path.sep).join('/')].map((p) => p.toLowerCase());
+  for (const folder of folders) {
     if (!folder.enabled) continue;
-    if (lowerPath.includes(folder.path.toLowerCase())) {
-      return folder.multiplier;
-    }
+    const pattern = folder.path.toLowerCase();
+    if (candidates.some((p) => p.includes(pattern))) return folder.multiplier;
   }
   return 1;
 }
@@ -63,6 +66,7 @@ export async function extractDoc(root: string, relPath: string): Promise<DocReco
 
   // Skip files that are too large
   if (content.length > MAX_CONTENT_LENGTH) {
+    console.error(`[contract-rag] doc skipped: ${relPath} is ${content.length} characters, over docs.maxContentLength (${MAX_CONTENT_LENGTH})`);
     return null;
   }
 
@@ -75,14 +79,14 @@ export async function extractDoc(root: string, relPath: string): Promise<DocReco
     language: detectLanguage(relPath),
     size: st.size,
     mtime: Math.floor(st.mtimeMs),
-    folderMultiplier: getFolderMultiplier(relPath),
+    folderMultiplier: getFolderMultiplier(relPath, abs),
   };
 }
 
 /** Extract multiple documents in parallel. */
 export async function extractDocs(root: string, relPaths: string[]): Promise<DocRecord[]> {
   const results = await Promise.all(
-    relPaths.map((rel) => extractDoc(root, rel).catch(() => null)),
+    relPaths.map((rel) => extractDoc(root, rel).catch((err: unknown) => (logError(`doc skipped: ${rel}`, err), null))),
   );
   return results.filter((r): r is DocRecord => r !== null);
 }

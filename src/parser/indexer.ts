@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type pg from 'pg';
 import { srcPath } from '../paths.js';
 import { watchServices } from './watch.js';
+import { describeError, logError } from '../log.js';
 import { config, languageOf, SOURCE_EXTENSIONS, type Language, type ServiceConfig } from '../config.js';
 import {
   createPool, deleteFiles, deleteService, deleteAll, ensureSchema, inSyncTransaction, loadStoredFiles, recomputePriority,
@@ -354,17 +355,21 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
 }
 
 /** Docs under the service root plus those in its `docsDirs`; paths are relative to the root (`../docs/a.md` outside it). */
-export async function crawlServiceDocs(root: string, cfg: ServiceConfig): Promise<string[]> {
+export async function crawlServiceDocs(root: string, cfg: ServiceConfig, log: (m: string) => void = () => {}): Promise<string[]> {
   const rels = new Set(await crawlDocs(root, cfg.ignoreDirs));
   for (const dir of cfg.docsDirs) {
-    for (const rel of await crawlDocs(dir, cfg.ignoreDirs).catch(() => [])) rels.add(toPosix(path.relative(root, path.join(dir, rel))));
+    const found = await crawlDocs(dir, cfg.ignoreDirs).catch((err: unknown) => {
+      log(`${cfg.name}: docsDirs entry ${dir} is not readable, skipped: ${describeError(err)}`);
+      return [] as string[];
+    });
+    for (const rel of found) rels.add(toPosix(path.relative(root, path.join(dir, rel))));
   }
   return [...rels].sort();
 }
 
 /** Sync documentation files separately from source code. */
 async function syncDocs(client: pg.PoolClient, service: string, root: string, cfg: ServiceConfig, log: (m: string) => void): Promise<void> {
-  const docRels = await crawlServiceDocs(root, cfg);
+  const docRels = await crawlServiceDocs(root, cfg, log);
   const stored = await loadStoredDocs(client, service);
 
   const removed = [...stored.keys()].filter((p) => !docRels.includes(p));
@@ -477,7 +482,7 @@ export async function runIndexCli(argv: string[]): Promise<void> {
   try {
     console.log(await syncAll({ services, log: (m) => console.error(m) }));
   } catch (err) {
-    console.error(err);
+    logError('index failed', err, true);
     process.exitCode = 1;
     return;
   }
@@ -492,7 +497,7 @@ async function watchUntilStopped(services: ServiceConfig[]): Promise<void> {
       const s = await syncService(service, { pool, log: (m) => console.error(m) });
       console.error(`[watch] ${service.name}: changed=${s.changed} removed=${s.removed}`);
     } catch (err) {
-      console.error(`[watch] ${service.name}: sync failed: ${err instanceof Error ? err.message : String(err)}`);
+      logError(`[watch] ${service.name}: sync failed`, err);
     }
   });
   console.error(`[watch] watching ${services.map((s) => s.name).join(', ')} (Ctrl-C to stop)`);

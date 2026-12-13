@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { logError } from '../log.js';
 import { searchDocs, type SearchResult } from '../db/docs.js';
 import { modelBreaker } from '../triage/lmstudio.js';
 
@@ -118,7 +119,7 @@ async function triageDocs(query: string, results: SearchResult[]): Promise<Triag
     return { mode: 'llm', contracts: docs.filter((d) => seen.has(d.id)) };
   } catch (err) {
     modelBreaker.fail();
-    console.error(`doc triage skipped: ${err instanceof Error ? err.message : String(err)}`);
+    logError(`doc triage skipped (model ${config.triage.model} at ${config.triage.url})`, err);
     return { mode: 'fallback', contracts: docs };
   }
 }

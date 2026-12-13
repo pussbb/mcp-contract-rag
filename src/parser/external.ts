@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { describeError, logError } from '../log.js';
 import type { Analysis } from './extract.js';
 
 const exec = promisify(execFile);
@@ -20,12 +21,9 @@ export async function runExtractor(command: string, args: string[], files: Recor
     const result = await child;
     return JSON.parse(result.stdout) as Record<string, ExtractorResult>;
   } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    const errorStack = err instanceof Error ? err.stack : undefined;
+    const errorMessage = describeError(err);
     const stderr = err instanceof Error && 'stderr' in err ? (err as any).stderr : undefined;
-    console.error(`Extractor command failed: ${command} ${args.join(' ')}`);
-    console.error(`Error: ${errorMessage}`);
-    if (errorStack) console.error(errorStack);
+    logError(`extractor command failed: ${command} ${args.join(' ')}`, err, true);
     if (stderr) console.error(`Stderr: ${stderr}`);
     throw new Error(`Extractor failed: ${errorMessage}`);
   }

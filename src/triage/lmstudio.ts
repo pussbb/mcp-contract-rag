@@ -1,4 +1,5 @@
 import { config } from '../config.js';
+import { logError } from '../log.js';
 import type { Contract } from '../db/index.js';
 import { Breaker } from './breaker.js';
 
@@ -27,10 +28,7 @@ export async function triage(query: string, candidates: Contract[]): Promise<Tri
     if (picked.length) return { mode: 'llm', contracts: picked };
   } catch (err) {
     modelBreaker.fail();
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    const errorStack = err instanceof Error ? err.stack : undefined;
-    console.error(`triage skipped: ${errorMessage}`);
-    if (errorStack) console.error(errorStack);
+    logError(`triage skipped (model ${config.triage.model} at ${config.triage.url})`, err);
   }
   return { mode: 'fallback', contracts: candidates };
 }

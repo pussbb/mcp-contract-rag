@@ -1,3 +1,4 @@
+import { describeError } from '../log.js';
 /**
  * Keeps the index fresh from inside the long-lived server: `ensureFresh()` runs `sync` unless one
  * finished less than `minIntervalMs` ago, and concurrent callers share one in-flight run. A failed
@@ -15,7 +16,7 @@ export function createSyncGate(
     if (inFlight) return inFlight;
     if (now() - lastDone < minIntervalMs()) return Promise.resolve();
     inFlight = sync()
-      .catch((err: unknown) => log(`[contract-rag sync] skipped: ${err instanceof Error ? err.message : String(err)}`))
+      .catch((err: unknown) => log(`[contract-rag sync] skipped: ${describeError(err)}`))
       .finally(() => {
         lastDone = now();
         inFlight = null;

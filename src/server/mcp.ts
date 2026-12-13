@@ -2,6 +2,7 @@ import type pg from 'pg';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { config } from '../config.js';
 import { version } from '../version.js';
+import { logError } from '../log.js';
 import { syncAll } from '../parser/indexer.js';
 import { registerResources } from './resources.js';
 import { createSyncGate } from './sync-gate.js';
@@ -34,9 +35,24 @@ function syncBeforeTools(server: McpServer, pool: pg.Pool): void {
     });
 }
 
+/** Logs any error a tool handler throws (the client only sees a generic message), then rethrows it. */
+function logToolErrors(server: McpServer): void {
+  const register = server.registerTool.bind(server) as (name: string, cfg: unknown, cb: (...a: unknown[]) => unknown) => unknown;
+  (server as { registerTool: unknown }).registerTool = (name: string, cfg: unknown, cb: (...a: unknown[]) => unknown) =>
+    register(name, cfg, async (...args: unknown[]) => {
+      try {
+        return await cb(...args);
+      } catch (err) {
+        logError(`tool ${name} failed`, err, true);
+        throw err;
+      }
+    });
+}
+
 /** Create an MCP server with the contract-rag tools and resources registered. */
 export function createMcpServer(pool: pg.Pool): McpServer {
   const server = new McpServer({ name: config.server.name, version }, { instructions: INSTRUCTIONS });
+  logToolErrors(server);
   if (config.sync.onToolCall) syncBeforeTools(server, pool);
   registerTools(server, pool);
   registerResources(server, pool);

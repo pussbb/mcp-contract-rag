@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createDebounced, isRelevantChange } from '../src/parser/watch.js';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createDebounced, isRelevantChange, watchServices } from '../src/parser/watch.js';
 
 /** Manual timers: `fire()` runs the pending callback. */
 function fakeTimers() {
@@ -51,4 +54,23 @@ test('only source and doc files outside ignored directories count as changes', (
   assert.equal(isRelevantChange('src/generated/api.ts', ['generated']), false);
   assert.equal(isRelevantChange('image.png', []), false);
   assert.equal(isRelevantChange('src/app.ts~', []), false);
+});
+
+test('watchServices also watches docsDirs outside the root and skips missing ones', async () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'watch-docs-'));
+  mkdirSync(path.join(repo, 'src'));
+  mkdirSync(path.join(repo, 'docs'));
+  const service = { name: 's', root: path.join(repo, 'src'), ignoreDirs: [], docsDirs: [path.join(repo, 'docs'), path.join(repo, 'missing')] };
+  let calls = 0;
+  const stop = watchServices([service], async () => { calls++; }, 20);
+  try {
+    // A recursive watch can take a moment to arm, so keep touching the file until the first event arrives.
+    for (let i = 0; i < 50 && !calls; i++) {
+      writeFileSync(path.join(repo, 'docs', 'new.md'), `# new ${i}`);
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    assert.ok(calls >= 1);
+  } finally {
+    stop();
+  }
 });

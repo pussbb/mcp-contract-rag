@@ -1,10 +1,16 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { config } from '../config.js';
 import { createPool, ensureSchema } from '../db/index.js';
+import { logError } from '../log.js';
 import { listenHttp } from './http.js';
 import { createMcpServer } from './mcp.js';
 
 // stdout carries the MCP protocol: log to stderr only.
+process.on('unhandledRejection', (reason) => logError('unhandled rejection', reason, true));
+process.on('uncaughtException', (err) => {
+  logError('uncaught exception', err, true);
+  process.exit(1);
+});
 const pool = createPool();
 await ensureSchema(pool);
 

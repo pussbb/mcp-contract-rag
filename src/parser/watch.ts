@@ -1,7 +1,8 @@
-import { watch, type FSWatcher } from 'node:fs';
+import { existsSync, watch, type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import type { ServiceConfig } from '../config.js';
 import { config } from '../config.js';
+import { logError } from '../log.js';
 
 /**
  * Runs `fn` once after calls stop for `waitMs`, and never twice at the same time: a call that
@@ -55,18 +56,21 @@ export function isRelevantChange(rel: string, ignoreDirs: string[]): boolean {
 }
 
 /**
- * Watches each service root and calls `onChange(service)` (debounced per service) when a relevant
+ * Watches each service root and its `docsDirs`, and calls `onChange(service)` (debounced per service) when a relevant
  * file changes. Returns a function that stops all watchers.
  */
 export function watchServices(services: ServiceConfig[], onChange: (service: ServiceConfig) => Promise<void>, debounceMs = 500): () => void {
   const watchers: FSWatcher[] = [];
   for (const service of services) {
     const trigger = createDebounced(() => onChange(service), debounceMs);
-    watchers.push(
-      watch(service.root, { recursive: true }, (_event, filename) => {
+    // The root plus the service's extra docs folders (a missing one is skipped: fs.watch would throw).
+    for (const dir of [service.root, ...service.docsDirs.filter((d) => existsSync(d))]) {
+      const watcher = watch(dir, { recursive: true }, (_event, filename) => {
         if (filename && isRelevantChange(filename.toString(), service.ignoreDirs)) trigger();
-      }),
-    );
+      });
+      watcher.on('error', (err) => logError(`[watch] ${service.name}: watching ${dir} failed`, err));
+      watchers.push(watcher);
+    }
   }
   return () => watchers.forEach((w) => w.close());
 }
