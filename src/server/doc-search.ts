@@ -51,18 +51,32 @@ interface TriageResult {
   contracts: TriageDoc[];
 }
 
+const CHARS_PER_TOKEN = 4;
+const INTRO_CHARS = 300;
+
+/** Characters each candidate may take so that all of them together fit `docs.maxTokens`. */
+function excerptBudget(count: number): number {
+  return Math.floor((config.docs.maxTokens * CHARS_PER_TOKEN) / Math.max(1, count));
+}
+
+/**
+ * What the model sees of one document: its opening (title and intro) and the passage that matched the
+ * query, not the whole text. A small model judges relevance far better from this than from the first
+ * thousands of characters, and the prompt stays short and fast.
+ */
+export function docExcerpt(r: Pick<SearchResult, 'content' | 'snippet'>, budget: number): string {
+  const flat = (t: string) => t.replace(/<\/?b>/g, '').replace(/\s+/g, ' ').trim();
+  const intro = flat(r.content.slice(0, INTRO_CHARS * 2)).slice(0, Math.min(INTRO_CHARS, Math.floor(budget / 2)));
+  const match = flat(r.snippet ?? '');
+  const label = '\n...matching passage: ';
+  const room = budget - intro.length - label.length;
+  return match && room > 0 && !intro.includes(match.slice(0, 40)) ? `${intro}${label}${match.slice(0, room)}` : intro;
+}
+
 /** Use local AI to score document relevance. */
 async function triageDocs(query: string, results: SearchResult[]): Promise<TriageResult> {
-  // Prepare content for AI (fit within token limit)
-  const maxTokens = config.docs.maxTokens;
-  const estimatedCharsPerToken = 4;
-  const maxChars = maxTokens * estimatedCharsPerToken;
-
-  const docs = results.slice(0, 10).map((r, i) => ({
-    id: i,
-    content: r.content.slice(0, maxChars),
-    path: r.path,
-  }));
+  const candidates = results.slice(0, 10);
+  const docs = candidates.map((r, i) => ({ id: i, content: docExcerpt(r, excerptBudget(candidates.length)), path: r.path }));
 
   if (docs.length === 0) {
     return { mode: 'fallback', contracts: [] };
@@ -84,7 +98,7 @@ async function triageDocs(query: string, results: SearchResult[]): Promise<Triag
         messages: [
           {
             role: 'system',
-            content: `You score documentation relevance for a search query. Given a query and numbered document excerpts, return the indexes of the most relevant documents (max 5). Score based on how well the document answers the query. Answer only with JSON: {"selected":[0,1]}`,
+            content: `You pick documentation that answers a search query. Each candidate shows the document's path, its opening and the passage that matched. Return the indexes of the documents that really answer the query, best first, at most 5. Skip documents that only share words with the query. If none answers it, return an empty list. Answer only with JSON: {"selected":[0,1]}`,
           },
           { role: 'user', content: `Query: ${query}\n\nDocuments:\n${list}` },
         ],

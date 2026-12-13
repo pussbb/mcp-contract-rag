@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { queryWords } from '../src/db/docs.js';
+import { docExcerpt } from '../src/server/doc-search.js';
 import { crawlServiceDocs } from '../src/parser/indexer.js';
 import { crawlDocs, getFolderMultiplier, detectLanguage, getChangedDocPaths } from '../src/parser/docs.js';
 
@@ -40,6 +41,18 @@ describe('document extraction', () => {
   it('reduces a query to unique lowercase words safe for a tsquery', () => {
     assert.deepEqual(queryWords("How is the app architected? App & 'x' -- C#"), ['how', 'is', 'the', 'app', 'architected']);
     assert.deepEqual(queryWords("a ! ' | :*"), []);
+  });
+
+  it('shows the model a document opening plus the matching passage, within the budget', () => {
+    const content = `# Architecture\n\nHow the app is laid out.\n\n${'filler '.repeat(500)}\n\nThe router lazy loads pages.`;
+    const doc = { content, snippet: 'The router <b>lazy</b> loads pages.' };
+    const out = docExcerpt(doc, 400);
+    assert.ok(out.startsWith('# Architecture How the app is laid out.'));
+    assert.ok(out.includes('...matching passage: The router lazy loads pages.'));
+    assert.ok(!out.includes('<b>') && out.length <= 400);
+    const short = docExcerpt({ content: '# Tiny\n\nhello world', snippet: '<b>hello</b> world' }, 400);
+    assert.equal(short, '# Tiny hello world'); // a match already inside the opening is not repeated
+    assert.ok(docExcerpt(doc, 60).length <= 60);
   });
 
   it('does not classify newly added documents as changed', () => {

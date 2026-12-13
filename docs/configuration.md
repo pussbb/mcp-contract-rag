@@ -42,7 +42,7 @@ database:
 | `languages.csharp.command` / `autoBuild` | `dotnet` / `true` | .NET SDK and whether the Roslyn extractor is built on first use and rebuilt when its source is newer than the build |
 | `docs.extensions` | .md, .markdown, .rst, .txt | file extensions to index as documentation |
 | `docs.resultLimit` | `5` | documents returned by `search_documents`, as snippets with their path (not full text) |
-| `docs.maxTokens` | `4000` | max tokens to send to local AI for document relevance scoring |
+| `docs.maxTokens` | `4000` | token budget for the local AI's document relevance scoring, shared by the candidates; each is sent as its opening plus the matching passage, not its full text |
 | `docs.maxContentLength` | `100000` | max document length in characters for full-text search |
 | `docs.folders[]` | `[]` | folder-specific settings: `path` (case-insensitive pattern), `multiplier` (relevance weight), `enabled` (whether to index) |
 | `services[]` | one service named after the working directory | `name`, `root` (relative to the YAML file), optional `ignoreDirs`, optional `docsDirs` (extra doc folders relative to the YAML file, e.g. a `docs/` next to `root`; their docs are stored as `../docs/x.md`, relative to `root`). Docs are only crawled under `root` and `docsDirs` (and `--watch` watches both); `docs.folders[].path` only sets a relevance multiplier and may match the stored path (`../docs/x.md`) or the absolute path |
