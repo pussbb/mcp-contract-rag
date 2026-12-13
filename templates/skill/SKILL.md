@@ -1,6 +1,6 @@
 ---
 name: contract-rag
-description: Use BEFORE Grep, Glob, find or ls to locate a symbol, file, importer or existing helper in the indexed services. Answers "where is X defined", "who uses/imports X", "what does this file export", "is there already a helper for Y", "which hooks/types exist" from a database index in one fast call. Holds signatures, the file-level import graph and per-field usage, not source or line-level call sites.
+description: Use BEFORE Grep, Glob, find, ls or cat to locate a symbol, file, importer, existing helper or documentation passage in the indexed services. Answers "where is X defined", "who uses/imports X", "what does this file export", "is there already a helper for Y", "which hooks/types exist", "what do the docs say about Z" from a database index in one fast call. Holds signatures, the file-level import graph and per-field usage, not source or line-level call sites.
 ---
 
 # contract-rag
@@ -27,7 +27,8 @@ Indexed languages: TypeScript/JavaScript, Python and C#. `type` values: `functio
 | What does this file export? | `list_file_exports` |
 | Who imports this file? What does it import? | `get_imports` (`direction`: `importers` or `dependencies`) |
 | Which fields of an export do callers read? Who reads field `x` (e.g. `logout` off `useAuth()`)? | `get_field_usage` (path from `find_symbol`; add `field` to list the files) |
-| Services, docs, unused exports | `list_services`, `search_documents`, `find_dead_code` |
+| What do the docs say about X? Which documents mention it? | `search_documents` (instead of grepping `docs/` or `*.md`) |
+| Services, unused exports | `list_services`, `find_dead_code` |
 
 ## Limits: when to use grep instead
 

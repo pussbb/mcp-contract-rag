@@ -65,7 +65,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'Find reusable code by need',
       annotations: READ_ONLY,
       description:
-        'Find existing functions, hooks, components and types by what they do, before writing new code. Searches names, JSDoc descriptions and signatures; returns signatures only. With `type` it filters by entity kind instead (query then optional).',
+        'Use FIRST, before writing new code or grepping for a helper: find existing functions, hooks, components and types by what they do (plain words, e.g. "currency conversion"). Searches names, JSDoc descriptions and signatures; returns signatures only. With `type` it filters by entity kind instead (query then optional).',
       inputSchema: {
         query: text().min(2).optional().describe('What you need, e.g. "currency conversion". Required unless `type` is set'),
         type: text().optional().describe('Only this kind: function, component, hook, interface, type, enum, class, abstract_class, const'),
@@ -93,7 +93,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'Find a symbol by name',
       annotations: READ_ONLY,
       description:
-        'Find a function, component or type by exact name: signature, file, `usedBy` (importer-file count) and the first few `importers`. If the name is a property callers read off an export (e.g. a hook\'s return field), `fieldOwners` lists the exports exposing it.',
+        'Use INSTEAD of grep/rg to find where a function, component or type is defined and who imports it. Exact name in, signature, file, `usedBy` (importer-file count) and the first few `importers`. If the name is a property callers read off an export (e.g. a hook\'s return field), `fieldOwners` lists the exports exposing it.',
       inputSchema: {
         name: text().describe('Exact symbol name to find'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
@@ -130,7 +130,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
     {
       title: 'List exports of a file',
       annotations: READ_ONLY,
-      description: 'List all exported contracts of one file.',
+      description: 'Use INSTEAD of opening a file just to see its API: lists every exported contract (name, kind, signature, JSDoc description) of one file. Needs both `service` and `path`.',
       inputSchema: {
         service: text().describe(`Required. Indexed service: ${SERVICE_HINT}`),
         path: text().describe(`File ${PATH_HINT}`),
@@ -155,7 +155,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'File import graph',
       annotations: READ_ONLY,
       description:
-        'File-level import graph of one file: `importers` (default) = files that import it, i.e. who depends on it; `dependencies` = files it imports. Does not narrow to a single export; for which fields callers read use get_field_usage. The index can trail the repo until the next sync.',
+        'Use INSTEAD of grepping for import statements: the file-level import graph of one file. `importers` (default) = files that import it, i.e. who depends on it; `dependencies` = files it imports. Does not narrow to a single export; for which fields callers read use get_field_usage. The index can trail the repo until the next sync.',
       inputSchema: {
         service: text().describe(`Required. Indexed service: ${SERVICE_HINT}`),
         path: text().describe(`File ${PATH_HINT}; take it from find_symbol, find_file or list_file_exports`),
@@ -190,7 +190,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'Find or browse files',
       annotations: READ_ONLY,
       description:
-        'Find or browse indexed files. `query`: case-insensitive part of a file name or path (e.g. "useAuth"). `prefix`: list a folder (e.g. "hooks/"; needs `service`). Returns service, path and export count. Only indexed files appear.',
+        'Use INSTEAD of Glob/find/ls to locate an indexed file or list a folder. `query`: case-insensitive part of a file name or path (e.g. "useAuth"). `prefix`: list a folder (e.g. "hooks/"; needs `service`). Returns service, path and export count. Only indexed files appear.',
       inputSchema: {
         query: text().min(2).optional().describe('Part of the file name or path'),
         prefix: text().optional().describe(`Only files whose ${PATH_HINT} starts with this, e.g. "hooks/". With no query, lists the folder`),
@@ -214,7 +214,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'Field usage of an export',
       annotations: READ_ONLY,
       description:
-        'Rank the fields that callers read off one export, e.g. which of `user` / `isViewer` are destructured from `useAuth()`. Counts `const { a } = fn()`, `const x = fn(); x.a` and the same on imported values, per read; objects passed on whole are not counted. `path` must be the file that defines the export (barrel re-exports are not followed): get it from find_symbol.',
+        'Use INSTEAD of grepping for a property name: ranks the fields that callers read off one export, e.g. which of `user` / `isViewer` are destructured from `useAuth()`. Counts `const { a } = fn()`, `const x = fn(); x.a` and the same on imported values, per read; objects passed on whole are not counted. `path` must be the file that defines the export (barrel re-exports are not followed): get it from find_symbol.',
       inputSchema: {
         service: text().describe(`Required. Indexed service: ${SERVICE_HINT}`),
         path: text().describe(`File that exports the entity, ${PATH_HINT}`),
@@ -254,7 +254,8 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
     {
       title: 'Search documentation',
       annotations: READ_ONLY,
-      description: 'Full-text search of documentation files (Markdown, reStructuredText, txt). Returns the best few documents with matching snippets and their path; Read the path for the full text.',
+      description:
+        'Use FIRST, instead of grep/ls/cat over docs/ or *.md files, for "what do the docs say about X" and "which documents mention X". Searches all indexed documentation (Markdown, reStructuredText, txt), including doc folders outside the code root, ranks by relevance and handles word forms (deploy/deployment). Words need not sit on one line. Returns the best few documents with the matching passage and their path (relative to the service root, e.g. `../docs/architecture.md`); Read that path only if the snippet is not enough. Grep only for an exact string or a line number.',
       inputSchema: {
         query: text().min(2).describe('Search query for documentation'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
