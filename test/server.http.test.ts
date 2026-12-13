@@ -47,3 +47,28 @@ test('the HTTP transport defaults to loopback and listens on the host it is give
     await pool.end();
   }
 });
+
+test('HTTP sessions are capped and idle ones are closed', async () => {
+  const pool = new pg.Pool({ max: 1 });
+  const httpServer = createHttpMcpApp(pool, '127.0.0.1', { maxSessions: 1, idleMs: 200 }).listen(0, '127.0.0.1');
+  await once(httpServer, 'listening');
+  const address = httpServer.address();
+  assert.ok(address && typeof address !== 'string');
+  const url = new URL(`http://127.0.0.1:${address.port}/mcp`);
+  const activeSessions = async () => (await (await fetch(new URL('/health', url))).json()).activeSessions;
+  const first = new Client({ name: 'http-cap-1', version: '1' });
+  try {
+    await first.connect(new StreamableHTTPClientTransport(url));
+    const second = new Client({ name: 'http-cap-2', version: '1' });
+    await assert.rejects(second.connect(new StreamableHTTPClientTransport(url)));
+    assert.equal(await activeSessions(), 1);
+
+    for (let i = 0; i < 50 && (await activeSessions()) > 0; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await activeSessions(), 0);
+  } finally {
+    httpServer.close();
+    httpServer.closeAllConnections();
+    await once(httpServer, 'close');
+    await pool.end();
+  }
+});

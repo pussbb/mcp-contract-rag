@@ -3,13 +3,34 @@ import { createMcpExpressApp } from '@modelcontextprotocol/sdk/server/express.js
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type pg from 'pg';
 import { randomUUID } from 'node:crypto';
+import { config } from '../config.js';
 import { logError } from '../log.js';
 import { createMcpServer } from './mcp.js';
 
+export interface SessionLimits {
+  /** Most sessions open at once. */
+  maxSessions: number;
+  /** Close a session after this many ms without a request; 0 disables. */
+  idleMs: number;
+}
+
+const DEFAULT_LIMITS: SessionLimits = { maxSessions: config.server.maxSessions, idleMs: config.server.sessionIdleMs };
+
 /** Create the stateful Streamable HTTP endpoint, using one MCP server per session. */
-export function createHttpMcpApp(pool: pg.Pool, host = '127.0.0.1') {
+export function createHttpMcpApp(pool: pg.Pool, host = '127.0.0.1', limits: SessionLimits = DEFAULT_LIMITS) {
   const app = createMcpExpressApp({ host });
   const transports = new Map<string, StreamableHTTPServerTransport>();
+  const lastSeen = new Map<string, number>();
+
+  if (limits.idleMs > 0) {
+    const sweep = setInterval(() => {
+      const cutoff = Date.now() - limits.idleMs;
+      for (const [id, seen] of lastSeen) {
+        if (seen < cutoff) void transports.get(id)?.close().catch((err) => logError(`closing idle session ${id} failed`, err, true));
+      }
+    }, Math.min(Math.max(limits.idleMs / 2, 10), 60_000));
+    sweep.unref();
+  }
 
   app.all('/mcp', async (req: Request, res: Response) => {
     try {
@@ -34,11 +55,22 @@ export function createHttpMcpApp(pool: pg.Pool, host = '127.0.0.1') {
       return;
     }
 
+    if (sessionId && transport) lastSeen.set(sessionId, Date.now());
+
     if (!transport) {
       if (req.method !== 'POST' || req.body?.method !== 'initialize') {
         res.status(400).json({
           jsonrpc: '2.0',
           error: { code: -32000, message: 'A new MCP session must start with an initialize request' },
+          id: req.body?.id ?? null,
+        });
+        return;
+      }
+
+      if (transports.size >= limits.maxSessions) {
+        res.status(503).json({
+          jsonrpc: '2.0',
+          error: { code: -32000, message: 'Too many open sessions; try again later' },
           id: req.body?.id ?? null,
         });
         return;
@@ -50,11 +82,15 @@ export function createHttpMcpApp(pool: pg.Pool, host = '127.0.0.1') {
         sessionIdGenerator: randomUUID,
         onsessioninitialized: (id) => {
           transports.set(id, newTransport);
+          lastSeen.set(id, Date.now());
         },
       });
       newTransport.onclose = () => {
         const id = newTransport.sessionId;
-        if (id && transports.get(id) === newTransport) transports.delete(id);
+        if (id && transports.get(id) === newTransport) {
+          transports.delete(id);
+          lastSeen.delete(id);
+        }
       };
       await server.connect(newTransport);
       transport = newTransport;
@@ -71,6 +107,6 @@ export function createHttpMcpApp(pool: pg.Pool, host = '127.0.0.1') {
 }
 
 /** Start the HTTP endpoint on `host:port`. The host is always passed to `listen`: omitting it binds every interface. */
-export function listenHttp(pool: pg.Pool, host: string, port: number, onListening?: () => void) {
-  return createHttpMcpApp(pool, host).listen(port, host, onListening);
+export function listenHttp(pool: pg.Pool, host: string, port: number, onListening?: () => void, limits?: SessionLimits) {
+  return createHttpMcpApp(pool, host, limits).listen(port, host, onListening);
 }

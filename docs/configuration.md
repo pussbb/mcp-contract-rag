@@ -17,6 +17,8 @@ database:
 | `server.transport` | `stdio` | Transport: `stdio` (default) or `http` |
 | `server.port` | `3000` | Port for HTTP transport (only used when transport is `http`) |
 | `server.host` | `127.0.0.1` | Interface for HTTP transport. The endpoint has no authentication: keep it on loopback unless a trusted proxy adds auth |
+| `server.maxSessions` | `32` | Most HTTP sessions open at once; a new session beyond this is refused with 503 until one closes |
+| `server.sessionIdleMs` | `1800000` | An HTTP session with no request for this long (ms) is closed; `0` disables |
 | `database.url` | local docker Postgres | connection string |
 | `database.schema` | `contract_rag` | PostgreSQL schema holding all tables. Created on first use; must be a plain identifier. Use a different schema per environment or project to share one database |
 | `database.poolSize` | `4` | pg pool size |
@@ -42,6 +44,7 @@ database:
 | `languages.csharp.command` / `autoBuild` | `dotnet` / `true` | .NET SDK and whether the Roslyn extractor is built on first use and rebuilt when its source is newer than the build |
 | `docs.extensions` | .md, .markdown, .rst, .txt | file extensions to index as documentation |
 | `docs.resultLimit` | `5` | documents returned by `search_documents`, as snippets with their path (not full text) |
+| `docs.minRank` | `0` (off) | documents ranking below this (`ts_rank` x folder multiplier, the `rank` shown in results) are dropped before triage, so a query with no real answer returns nothing instead of the closest junk. Ranks depend on document length: query a few known-irrelevant terms and set it just above their ranks (about `0.025` for small docs) |
 | `docs.maxTokens` | `4000` | token budget for the local AI's document relevance scoring, shared by the candidates; each is sent as its opening plus the matching passage, not its full text |
 | `docs.maxContentLength` | `100000` | max document length in characters for full-text search |
 | `docs.folders[]` | `[]` | folder-specific settings: `path` (case-insensitive pattern), `multiplier` (relevance weight), `enabled` (whether to index) |

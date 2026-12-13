@@ -22,6 +22,10 @@ const schema = z.object({
     port: int.default(3000),
     /** Interface the HTTP transport listens on. Loopback by default: the endpoint has no authentication. */
     host: z.string().default('127.0.0.1'),
+    /** Most HTTP sessions open at once; a new `initialize` beyond this gets 503. */
+    maxSessions: int.default(32),
+    /** An HTTP session with no request for this long is closed (0 disables). */
+    sessionIdleMs: z.number().int().min(0).default(30 * 60_000),
   }).prefault({}),
   database: z.object({
     url: z.string().default('postgres://postgres:postgres@localhost:45432/contract_rag'),
@@ -142,6 +146,8 @@ const schema = z.object({
     extensions: z.array(z.string()).default(['.md', '.markdown', '.rst', '.txt']),
     /** Max tokens to send to local AI for relevance scoring. */
     maxTokens: int.default(4000),
+    /** Candidates ranking below this (`ts_rank` x folder multiplier, as shown in results) are dropped before triage. 0 keeps all. Ranks depend on document length, so calibrate on your docs. */
+    minRank: z.number().min(0).default(0),
     /** Documents returned by search_documents (snippets only; Read the file for the rest). */
     resultLimit: int.default(5),
     /** Max document length in characters for full-text search. */
