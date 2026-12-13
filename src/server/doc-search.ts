@@ -9,7 +9,7 @@ import { httpError, modelBreaker } from '../triage/lmstudio.js';
  */
 export async function searchDocuments(query: string, pool: any, service?: string): Promise<{ query: string; triage?: string; results: DocumentResult[] }> {
   // Stage 1: PostgreSQL full-text search (a small candidate pool, ranked by ts_rank)
-  const dbResults = await searchDocs(pool, query, 10, service);
+  const dbResults = withMinRank(await searchDocs(pool, query, 10, service), config.docs.minRank);
   if (!dbResults.length) return { query, results: [] };
 
   // Stage 2: local AI picks the relevant candidates (if enabled); on any failure keep the rank order.
@@ -29,6 +29,11 @@ export async function searchDocuments(query: string, pool: any, service?: string
     .slice(0, config.docs.resultLimit)
     .map(({ r }) => ({ service: r.service, path: r.path, name: r.name, language: r.language, rank: Number(r.rank.toFixed(4)), snippet: r.snippet }));
   return { query, ...(mode ? { triage: mode } : {}), results };
+}
+
+/** Drops weak full-text hits before the model sees them: it rarely answers "none", so junk would be picked. */
+export function withMinRank<T extends { rank: number }>(results: T[], minRank: number): T[] {
+  return minRank > 0 ? results.filter((r) => r.rank >= minRank) : results;
 }
 
 interface DocumentResult {

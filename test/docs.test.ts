@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { queryWords } from '../src/db/docs.js';
-import { docExcerpt } from '../src/server/doc-search.js';
+import { docExcerpt, withMinRank } from '../src/server/doc-search.js';
 import { crawlServiceDocs } from '../src/parser/indexer.js';
 import { crawlDocs, getFolderMultiplier, detectLanguage, getChangedDocPaths } from '../src/parser/docs.js';
 
@@ -53,6 +53,13 @@ describe('document extraction', () => {
     const short = docExcerpt({ content: '# Tiny\n\nhello world', snippet: '<b>hello</b> world' }, 400);
     assert.equal(short, '# Tiny hello world'); // a match already inside the opening is not repeated
     assert.ok(docExcerpt(doc, 60).length <= 60);
+  });
+
+  it('drops weak hits below the minimum rank, and keeps everything when it is 0', () => {
+    const hits = [{ rank: 0.4 }, { rank: 0.025 }, { rank: 0.0203 }];
+    assert.deepEqual(withMinRank(hits, 0.025), [{ rank: 0.4 }, { rank: 0.025 }]);
+    assert.equal(withMinRank(hits, 0), hits);
+    assert.deepEqual(withMinRank(hits, 1), []);
   });
 
   it('does not classify newly added documents as changed', () => {
