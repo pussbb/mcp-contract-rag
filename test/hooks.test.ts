@@ -62,7 +62,9 @@ test('formatContext lists contracts compactly and respects the size cap', () => 
   const text = formatContext([c('formatCurrency')], 1500);
   assert.match(text, /- formatCurrency \[function\] web:src\/utils\/money\.ts :: function formatCurrency\(value: number\): string \/\/ Formats money\./);
   assert.ok(!text.includes('second line'));
-  assert.equal(formatContext(Array.from({ length: 50 }, (_, i) => c(`fn${i}`)), 300).length, 300);
+  const capped = formatContext(Array.from({ length: 50 }, (_, i) => c(`fn${i}`)), 400);
+  assert.ok(capped.length <= 400);
+  assert.match(capped, /ToolSearch `select:mcp__contract-rag__list_file_exports`/);
 });
 
 test('nudgeTerm extracts a symbol from Grep and a file name from Glob, nothing else', () => {

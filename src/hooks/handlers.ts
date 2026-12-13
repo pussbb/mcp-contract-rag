@@ -42,6 +42,9 @@ export async function usageHook(event: HookEvent): Promise<void> {
   }
 }
 
+/** The tools are deferred in Claude Code: calling one before loading its schema fails argument validation. */
+const LOAD_TOOLS = 'Tools are deferred: load first with ToolSearch `select:mcp__contract-rag__list_file_exports`, then pass service and path as shown above.';
+
 /** Compact one-line-per-contract text for injection into a prompt. */
 export function formatContext(contracts: Contract[], maxChars: number): string {
   const lines = contracts.map((c) => {
@@ -49,12 +52,15 @@ export function formatContext(contracts: Contract[], maxChars: number): string {
     const doc = c.description ? ` // ${c.description.slice(0, 100)}` : '';
     return `- ${c.name} [${c.type}] ${c.service}:${c.path} :: ${signature}${doc}`;
   });
-  const text = [
+  const head = [
     'contract-rag: existing internal code that may match this request (signatures only, from the index).',
     'Prefer reusing these over writing new code; call match_internal_utilities or list_file_exports for more.',
-    ...lines,
-  ].join('\n');
-  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
+  ];
+  // The footer is the part agents need to act, so the cap trims the contract lines, not it.
+  const body = [...head, ...lines].join('\n');
+  const room = Math.max(0, maxChars - LOAD_TOOLS.length - 1);
+  const trimmed = body.length > room ? `${body.slice(0, Math.max(0, room - 1))}…` : body;
+  return `${trimmed}\n${LOAD_TOOLS}`;
 }
 
 /**
@@ -123,13 +129,13 @@ export async function nudgeHook(event: HookEvent): Promise<string | null> {
       if (!lines.length) return null;
       await recordNudge(pool, event, target);
       return [`contract-rag knows "${target.term}" (exact export match):`, ...lines,
-        'find_symbol gives the signature, get_imports the importers, get_field_usage the files that read a field of an export, with no grep. Grep only for calls of standalone functions and line numbers.'].join('\n');
+        'find_symbol gives the signature, get_imports the importers, get_field_usage the files that read a field of an export, with no grep. Grep only for calls of standalone functions and line numbers.', LOAD_TOOLS].join('\n');
     }
     const files = await findFiles(pool, target.term, limit);
     if (!files.length) return null;
     await recordNudge(pool, event, target);
     return [`contract-rag has indexed files matching "${target.term}":`, ...files.map((f) => `- ${f.service}:${f.path} (${f.exports} exports)`),
-      'find_file lists more, list_file_exports shows what a file exports.'].join('\n');
+      'find_file lists more, list_file_exports shows what a file exports.', LOAD_TOOLS].join('\n');
   } finally {
     await pool.end();
   }
