@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type pg from 'pg';
 import { srcPath } from '../paths.js';
+import { embedPending } from '../embeddings/index.js';
 import { watchServices } from './watch.js';
 import { describeError, logError } from '../log.js';
 import { config, languageOf, SOURCE_EXTENSIONS, type Language, type ServiceConfig } from '../config.js';
@@ -673,7 +674,13 @@ export async function runIndexCli(argv: string[]): Promise<void> {
   if (args.root) services = [{ name: args.service ?? path.basename(path.resolve(args.root)), root: path.resolve(args.root), ignoreDirs: [], docsDirs: [], graphqlDirs: [] }];
   else if (args.service) services = services.filter((s) => s.name === args.service);
   try {
-    console.log(await syncAll({ services, log: (m) => console.error(m) }));
+    const pool = createPool();
+    try {
+      console.log(await syncAll({ pool, services, log: (m) => console.error(m) }));
+      await embedPending(pool, (m) => console.error(m));
+    } finally {
+      await pool.end();
+    }
   } catch (err) {
     logError('index failed', err, true);
     process.exitCode = 1;
@@ -689,6 +696,7 @@ async function watchUntilStopped(services: ServiceConfig[]): Promise<void> {
     try {
       const s = await syncService(service, { pool, log: (m) => console.error(m) });
       console.error(`[watch] ${service.name}: changed=${s.changed} removed=${s.removed}`);
+      await embedPending(pool, (m) => console.error(m));
     } catch (err) {
       logError(`[watch] ${service.name}: sync failed`, err);
     }

@@ -38,6 +38,13 @@ triage:
   timeoutMs: 20000
 ```
 | `triage.cooldownMs` | `60000` | after a failed local-model call, skip the model for this long and return the ranked rows (0 disables); avoids waiting for `timeoutMs` on every call while LM Studio is down |
+| `embeddings.enabled` | `false` | Semantic search over exports with pgvector, see [`architecture.md`](./architecture.md). Needs the `vector` extension (`pgvector/pgvector:pg18`, what `docker-compose.yml` uses). `yarn index` embeds every export without a vector; searches that cannot reach the endpoint fall back to keywords |
+| `embeddings.url` / `model` / `apiKey` | `http://localhost:1234/v1`, `text-embedding-nomic-embed-text-v2-moe`, none | OpenAI-compatible `/embeddings` endpoint (LM Studio, Ollama, OpenAI, ...) and the model id it lists. A key falls back to `OPENAI_API_KEY`; a local server needs none. **A hosted endpoint receives the name, description and signature of every export** |
+| `embeddings.dimensions` | `768` | vector size of the model; a reply of another size is an error. Changing it, the model or `documentPrefix` re-embeds everything |
+| `embeddings.documentPrefix` / `queryPrefix` | empty | text put before each indexed text / query. Nomic Embed Text needs `"search_document: "` and `"search_query: "` |
+| `embeddings.batchSize` / `timeoutMs` | `32` / `60000` | texts per request and request timeout while indexing |
+| `embeddings.queryTimeoutMs` / `cooldownMs` | `3000` / `60000` | timeout for embedding a search query, and how long searches skip the endpoint after a failure (0 disables). The `UserPromptSubmit` hook embeds the prompt too, so it waits at most `queryTimeoutMs` |
+| `embeddings.candidateLimit` / `minSimilarity` | `20` / `0.5` | nearest rows added to the keyword candidates, and the cosine similarity (0..1) a row needs to count. Calibrate `minSimilarity` on your model: too low adds noise, too high adds nothing |
 | `search.perServiceMin` / `perServiceMinRelevance` | `1` / `3` | with several services, each service's best match (a name match, relevance >= 3) stays in the results even when a larger service outscores it; `0` disables. Does not apply when a `service` is given |
 | `search.tier1Limit` / `resourceLimit` | `12` / `50` | rows fetched before triage / rows in the high-priority resource |
 | `search.maxRows` / `streamBatchSize` | `500` / `100` | SQL `LIMIT` for list-style tools / rows per round trip when streaming from PostgreSQL |

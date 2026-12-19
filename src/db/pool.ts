@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { config } from '../config.js';
+import { logError } from '../log.js';
 import { databasePath } from '../paths.js';
+import { ensureEmbeddingSchema } from './embeddings.js';
 
 /** Bump when database/schema.sql changes; the file is idempotent and re-applied on mismatch. */
 const SCHEMA_VERSION = 12;
@@ -16,6 +18,17 @@ export function createPool(): pg.Pool {
 }
 
 export async function ensureSchema(pool: pg.Pool): Promise<void> {
+  await applySchema(pool);
+  if (!config.embeddings.enabled) return;
+  try {
+    await ensureEmbeddingSchema(pool);
+  } catch (err) {
+    // Semantic search is an extra: without pgvector the server and the indexer still run on keywords.
+    logError('embeddings unavailable, continuing with keyword search only', err);
+  }
+}
+
+async function applySchema(pool: pg.Pool): Promise<void> {
   const ns = config.database.schema;
   const meta = await pool.query(`SELECT to_regclass($1) AS t`, [`${ns}.codebase_meta`]);
   if (meta.rows[0].t) {

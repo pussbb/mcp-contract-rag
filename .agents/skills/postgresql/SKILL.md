@@ -6,7 +6,7 @@ description: PostgreSQL conventions for this repo (pg driver, configurable schem
 # PostgreSQL in this repo
 
 - **All SQL lives in `src/db/`** (`pool.ts` connection and schema, `search.ts` read queries for the MCP tools, `sync.ts` writes for the indexer). Other modules call those functions and never run `query()` themselves. Add new SQL there and export it from `src/db/index.ts`.
-- Driver: `pg` (`Pool`). Connection and schema name come from `database.url` / `database.schema` in `contract-rag.yaml`. Local DB: `yarn db:up` (docker compose, Postgres 18).
+- Driver: `pg` (`Pool`). Connection and schema name come from `database.url` / `database.schema` in `contract-rag.yaml`. Local DB: `yarn db:up` (docker compose, Postgres 18 with pgvector).
 - Tables live in the PostgreSQL schema named by `database.schema`; the pool sets `search_path`, so SQL uses **unqualified** table names. The name is validated as a plain identifier before it is ever interpolated.
 - `database/schema.sql` must stay **idempotent** (`IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`). When you change it, bump `SCHEMA_VERSION` in `src/db/pool.ts`; `ensureSchema()` re-applies the file when `codebase_meta` holds an older version.
 - Tables: `codebase_files` (PK `(service_name, file_path)`, MD5 `content_hash`, `size_bytes`, `mtime_ms`), `codebase_exports`, `codebase_edges`, `codebase_external_deps`, `codebase_meta`. Everything is keyed by `service_name` and cascades from `codebase_files`.
@@ -18,3 +18,5 @@ description: PostgreSQL conventions for this repo (pg driver, configurable schem
 - Release pool clients in `finally`; end a pool you created yourself.
 
 For general Postgres guidance also load `supabase-postgres-best-practices` (queries, indexes, locking) and `postgresql-table-design` (types, constraints).
+
+- `codebase_exports.embedding` (pgvector, optional) is created by `ensureEmbeddingSchema` in `src/db/embeddings.ts`, not by `schema.sql`, because the vector size comes from the YAML and the extension is only needed when `embeddings.enabled`. Pass vectors as text literals cast with `$n::vector`.

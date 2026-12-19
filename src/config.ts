@@ -54,6 +54,37 @@ const schema = z.object({
     /** Max contracts kept after triage. */
     keep: int.default(3),
   }).prefault({}),
+  embeddings: z.object({
+    /** Semantic search over exports with pgvector: off by default. Needs the `vector` extension (docker image pgvector/pgvector:pg18) and an OpenAI-compatible `/embeddings` endpoint. */
+    enabled: bool.default(false),
+    /** API base URL. Default: LM Studio, `http://localhost:1234/v1`. */
+    url: z.string().default('http://localhost:1234/v1'),
+    /** Embedding model name as the server lists it, e.g. `text-embedding-nomic-embed-text-v2-moe`. */
+    model: z.string().default('text-embedding-nomic-embed-text-v2-moe'),
+    /** Key for a hosted endpoint; falls back to OPENAI_API_KEY. Not needed for a local server. Prefer `${ENV_VAR}` over a literal. */
+    apiKey: z.string().optional(),
+    /** Vector size the model returns (768 for Nomic Embed Text v2). A reply of another size is an error. Changing it re-embeds everything. */
+    dimensions: int.default(768),
+    /** Prepended to every indexed text. Nomic models want `search_document: `; leave empty for models without prefixes. */
+    documentPrefix: z.string().default(''),
+    /** Prepended to every query. Nomic models want `search_query: `. */
+    queryPrefix: z.string().default(''),
+    /** Texts per embedding request while indexing. */
+    batchSize: int.default(32),
+    /** Per request timeout while indexing (a cold model can be slow to load). */
+    timeoutMs: int.default(60000),
+    /** Per request timeout for a search query; on failure the search is keyword-only. */
+    queryTimeoutMs: int.default(3000),
+    /** After a failed query embedding, skip the endpoint for this long (ms) and search by keywords only. 0 disables. */
+    cooldownMs: int.default(60000),
+    /** Nearest rows added to the keyword candidates per search. */
+    candidateLimit: int.default(20),
+    /** The `topCount` nearest rows (above `minSimilarity`) get this relevance instead of 3, so a close semantic match can outrank weak keyword matches. 3 disables the boost. */
+    topRelevance: int.default(6),
+    topCount: int.default(3),
+    /** Cosine similarity (0..1) a row needs to count as a semantic match; calibrate on your model. */
+    minSimilarity: z.number().min(0).max(1).default(0.5),
+  }).prefault({}),
   search: z.object({
     /** Across services, each service's best `perServiceMin` matches (relevance >= `perServiceMinRelevance`) are kept even when other services outscore them. 0 disables. */
     perServiceMin: int.default(1),

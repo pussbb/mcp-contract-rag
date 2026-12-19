@@ -3,6 +3,7 @@ import type pg from 'pg';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { searchExports, streamSymbols, streamSymbolsLoose, streamFileExports, getImporters, getTopImporters, getFieldUsage, findFieldOwners, getFieldReaders, listServices, listServiceSummaries, listFiles, findFiles, getDependencies, searchByType, findDeadCode, searchTranslations, searchGraphql, searchEndpoints, type Contract } from '../db/index.js';
+import { embedQuery } from '../embeddings/index.js';
 import { triage } from '../triage/lmstudio.js';
 import { toManifest } from './resources.js';
 import { searchDocuments } from './doc-search.js';
@@ -80,7 +81,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
         const contracts = await searchByType(pool, type, query, service);
         return reply(capped(contracts.map(toManifest), 50));
       }
-      const candidates = await searchExports(pool, query!, config.search.tier1Limit, service);
+      const candidates = await searchExports(pool, query!, config.search.tier1Limit, service, 1, await embedQuery(query!));
       const { mode, contracts } = await triage(query!, candidates);
       const hint = contracts.length ? undefined : 'No match. Try find_file for a file name, find_symbol for an exact name, or grep for non-indexed files.';
       return reply({ query, triage: mode, contracts: contracts.map(toManifest), hint });

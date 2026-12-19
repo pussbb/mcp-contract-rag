@@ -1,5 +1,6 @@
 import { config } from '../config.js';
 import { createPool, ensureSchema, findFiles, listServiceSummaries, recordToolUsage, searchExports, searchEndpoints, searchGraphql, searchTranslations, streamSymbols, type Contract } from '../db/index.js';
+import { embedQuery } from '../embeddings/index.js';
 import { syncAll } from '../parser/indexer.js';
 import { unseen } from './seen.js';
 import { skillStatus } from './install.js';
@@ -74,7 +75,7 @@ export async function contextHook(event: HookEvent): Promise<string | null> {
   const pool = createPool();
   try {
     // No ensureSchema here: this runs on every prompt, and a missing schema just means "nothing indexed" (the hook swallows the error).
-    const contracts = await searchExports(pool, prompt, limit, undefined, minRelevance);
+    const contracts = await searchExports(pool, prompt, limit, undefined, minRelevance, await embedQuery(prompt));
     const fresh = new Set(unseen(event.session_id, contracts.map((c) => `ctx:${c.service}:${c.path}:${c.name}`)));
     const shown = contracts.filter((c) => fresh.has(`ctx:${c.service}:${c.path}:${c.name}`));
     return shown.length ? formatContext(shown, maxChars) : null;

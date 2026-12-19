@@ -1,5 +1,6 @@
 import type pg from 'pg';
 import { config } from '../config.js';
+import { logError } from '../log.js';
 import { streamRows } from './stream.js';
 
 export interface Contract {
@@ -155,7 +156,18 @@ function rankedSql({ relevance, textRank, where, minRelevance, limit, cte, perSe
 }
 
 /** Tier 1: keyword match (identifier-aware) over names, descriptions and signatures, boosted by priority_score. */
-export async function searchExports(pool: pg.Pool, query: string, limit: number, service?: string, minRelevance = 1): Promise<Contract[]> {
+export async function searchExports(pool: pg.Pool, query: string, limit: number, service?: string, minRelevance = 1, queryVector?: string): Promise<Contract[]> {
+  if (!queryVector) return searchExportsBy(pool, query, limit, service, minRelevance);
+  try {
+    return await searchExportsBy(pool, query, limit, service, minRelevance, queryVector);
+  } catch (err) {
+    // pgvector or the embedding column is missing (extension not installed, index not built yet): keywords still work.
+    logError('semantic search failed, using keywords only', err);
+    return searchExportsBy(pool, query, limit, service, minRelevance);
+  }
+}
+
+async function searchExportsBy(pool: pg.Pool, query: string, limit: number, service: string | undefined, minRelevance: number, queryVector?: string): Promise<Contract[]> {
   const tokens = tokenize(query);
   if (!tokens.length) return [];
   const params: (string | number)[] = [];
@@ -170,18 +182,36 @@ export async function searchExports(pool: pg.Pool, query: string, limit: number,
   params.push(config.search.candidateLimit);
   const cap = `$${params.length}`;
   // Score only the best rows of each source: top full-text rank, and highest-priority name matches.
-  const cte = `cand AS (
+  // Semantic matches (nearest vectors above the similarity floor) join the candidates and count as a name-level match (3).
+  let semCte = '';
+  let semCandidates = '';
+  let semRelevance = '';
+  let semRank = '';
+  if (queryVector) {
+    const vec = `$${params.push(queryVector)}::vector`;
+    const floor = `$${params.push(config.embeddings.minSimilarity)}::float8`;
+    const near = `$${params.push(config.embeddings.candidateLimit)}`;
+    // rnk 1 is the nearest row; the closest `topCount` get `topRelevance`, the others the name-level 3.
+    semCte = `sem AS (SELECT id, sim, row_number() OVER (ORDER BY sim DESC) AS rnk
+                       FROM (SELECT e.id, 1 - (e.embedding <=> ${vec}) AS sim FROM codebase_exports e
+                       WHERE e.embedding IS NOT NULL${scope} ORDER BY e.embedding <=> ${vec} LIMIT ${near}) n WHERE sim >= ${floor}),
+      `;
+    semCandidates = '\n      UNION\n      (SELECT id FROM sem)';
+    semRelevance = ` + COALESCE((SELECT CASE WHEN rnk <= ${Math.trunc(config.embeddings.topCount)} THEN ${Math.trunc(config.embeddings.topRelevance)} ELSE 3 END FROM sem WHERE sem.id = e.id), 0)`;
+    semRank = ' + COALESCE((SELECT sim FROM sem WHERE sem.id = e.id), 0)';
+  }
+  const cte = `${semCte}cand AS (
       (SELECT e.id FROM codebase_exports e WHERE ${candidates.ts}${scope}
         ORDER BY ts_rank_cd(e.search_tsv, ${candidates.query}, 32) DESC, e.priority_score DESC LIMIT ${cap})
       UNION
       (SELECT e.id FROM codebase_exports e WHERE (${candidates.name})${scope}
-        ORDER BY e.priority_score DESC LIMIT ${cap}))`;
+        ORDER BY e.priority_score DESC LIMIT ${cap})${semCandidates})`;
   params.push(minRelevance, limit);
   const { rows } = await pool.query(
     rankedSql({
       cte,
-      relevance: relevanceClause,
-      textRank: `ts_rank_cd(e.search_tsv, ${candidates.query}, 32)`,
+      relevance: relevanceClause + semRelevance,
+      textRank: `ts_rank_cd(e.search_tsv, ${candidates.query}, 32)${semRank}`,
       where: 'WHERE e.id IN (SELECT id FROM cand)',
       minRelevance: `relevance >= $${params.length - 1}`,
       limit: `$${params.length}`,

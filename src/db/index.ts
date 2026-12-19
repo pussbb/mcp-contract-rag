@@ -8,3 +8,4 @@ export * from './docs.js';
 export * from './translations.js';
 export * from './graphql.js';
 export * from './api.js';
+export { ensureEmbeddingSchema, pendingEmbeddings, countPendingEmbeddings, storeEmbeddings, type PendingExport } from './embeddings.js';
