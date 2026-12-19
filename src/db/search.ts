@@ -13,6 +13,8 @@ export interface Contract {
   signature: string;
   description: string | null;
   usedBy: number;
+  /** Other `service:path` locations of an export with the same name and signature, set by `collapseDuplicates`. */
+  alsoIn?: string[];
 }
 
 const STOPWORDS = new Set([
@@ -130,6 +132,8 @@ interface RankedQuery {
    * so a large service cannot crowd a small one out of the limit. Needs `service_name` in the inner select.
    */
   perService?: { min: number; minRelevance: number };
+  /** Keep only the best ranked row of each (name, signature) before the limit, so copies of one export do not use up the result slots. */
+  dedupe?: boolean;
 }
 
 /**
@@ -137,17 +141,21 @@ interface RankedQuery {
  * columns. Sorting full rows (signature, description) for every candidate spills to disk on large
  * indexes; and the `usedBy` subquery only runs for the rows that survive the limit.
  */
-function rankedSql({ relevance, textRank, where, minRelevance, limit, cte, perService }: RankedQuery): string {
+function rankedSql({ relevance, textRank, where, minRelevance, limit, cte, perService, dedupe }: RankedQuery): string {
   const order = 'relevance * 10 + priority_score DESC, text_rank DESC, entity_name';
   // Both numbers come from the zod-validated config (integers), so they are safe to inline.
   const guaranteed = perService && perService.min > 0
     ? `(svc_rank <= ${Math.trunc(perService.min)} AND relevance >= ${Math.trunc(perService.minRelevance)}) DESC, `
     : '';
+  const narrow = `SELECT e.id, e.service_name, e.priority_score, e.entity_name, ${relevance} AS relevance, ${textRank} AS text_rank${dedupe ? ', md5(e.signature) AS sig' : ''}
+                        FROM codebase_exports e ${where}`;
+  const source = dedupe
+    ? `SELECT d.* FROM (SELECT n.*, row_number() OVER (PARTITION BY entity_name, sig ORDER BY ${order}) AS dup_rank FROM (${narrow}) n) d WHERE dup_rank = 1`
+    : narrow;
   return `WITH ${cte ? `${cte},` : ''} top AS (
       SELECT id, relevance, priority_score, entity_name, text_rank
         FROM (SELECT r.*, row_number() OVER (PARTITION BY service_name ORDER BY ${order}) AS svc_rank
-                FROM (SELECT e.id, e.service_name, e.priority_score, e.entity_name, ${relevance} AS relevance, ${textRank} AS text_rank
-                        FROM codebase_exports e ${where}) r
+                FROM (${source}) r
                ${minRelevance ? `WHERE ${minRelevance}` : ''}) q
        ORDER BY ${guaranteed}${order}
        LIMIT ${limit})
@@ -155,16 +163,58 @@ function rankedSql({ relevance, textRank, where, minRelevance, limit, cte, perSe
      ORDER BY relevance * 10 + priority_score DESC, text_rank DESC, name`;
 }
 
-/** Tier 1: keyword match (identifier-aware) over names, descriptions and signatures, boosted by priority_score. */
-export async function searchExports(pool: pg.Pool, query: string, limit: number, service?: string, minRelevance = 1, queryVector?: string): Promise<Contract[]> {
-  if (!queryVector) return searchExportsBy(pool, query, limit, service, minRelevance);
-  try {
-    return await searchExportsBy(pool, query, limit, service, minRelevance, queryVector);
-  } catch (err) {
-    // pgvector or the embedding column is missing (extension not installed, index not built yet): keywords still work.
-    logError('semantic search failed, using keywords only', err);
-    return searchExportsBy(pool, query, limit, service, minRelevance);
+/** A copy of an export: same name and signature, other location. */
+export interface ExportCopy {
+  name: string;
+  signature: string;
+  service: string;
+  path: string;
+}
+
+/** Sets `alsoIn` on each row to the `service:path` of its copies (same name and signature) other than itself. Pure; rows are not mutated. */
+export function withCopies(rows: Contract[], copies: ExportCopy[]): Contract[] {
+  const byKey = new Map<string, string[]>();
+  for (const c of copies) {
+    const key = `${c.name}\u0000${c.signature}`;
+    (byKey.get(key) ?? byKey.set(key, []).get(key)!).push(`${c.service}:${c.path}`);
   }
+  return rows.map((row) => {
+    const own = `${row.service}:${row.path}`;
+    const others = (byKey.get(`${row.name}\u0000${row.signature}`) ?? []).filter((loc) => loc !== own).sort();
+    return others.length ? { ...row, alsoIn: others } : row;
+  });
+}
+
+/** Looks up the copies of the exports in `rows` (same name and signature, any location, within `service` when given). */
+async function attachCopies(pool: pg.Pool, rows: Contract[], service?: string): Promise<Contract[]> {
+  if (!rows.length) return rows;
+  const { rows: copies } = await pool.query(
+    `SELECT entity_name AS name, signature, service_name AS service, file_path AS path
+       FROM codebase_exports
+      WHERE entity_name = ANY($1::text[]) AND ($2::text IS NULL OR service_name = $2)`,
+    [[...new Set(rows.map((r) => r.name))], service ?? null],
+  );
+  return withCopies(rows, copies);
+}
+
+/**
+ * Tier 1: keyword match (identifier-aware) over names, descriptions and signatures, boosted by priority_score.
+ * Copies of one export (the same code indexed under several services) come back once, with the other
+ * locations in `alsoIn`; a different signature under the same name is a different contract and stays.
+ */
+export async function searchExports(pool: pg.Pool, query: string, limit: number, service?: string, minRelevance = 1, queryVector?: string): Promise<Contract[]> {
+  let rows: Contract[];
+  if (!queryVector) rows = await searchExportsBy(pool, query, limit, service, minRelevance);
+  else {
+    try {
+      rows = await searchExportsBy(pool, query, limit, service, minRelevance, queryVector);
+    } catch (err) {
+      // pgvector or the embedding column is missing (extension not installed, index not built yet): keywords still work.
+      logError('semantic search failed, using keywords only', err);
+      rows = await searchExportsBy(pool, query, limit, service, minRelevance);
+    }
+  }
+  return attachCopies(pool, rows, service);
 }
 
 async function searchExportsBy(pool: pg.Pool, query: string, limit: number, service: string | undefined, minRelevance: number, queryVector?: string): Promise<Contract[]> {
@@ -216,6 +266,7 @@ async function searchExportsBy(pool: pg.Pool, query: string, limit: number, serv
       minRelevance: `relevance >= $${params.length - 1}`,
       limit: `$${params.length}`,
       perService: service ? undefined : { min: config.search.perServiceMin, minRelevance: config.search.perServiceMinRelevance },
+      dedupe: true,
     }),
     params,
   );

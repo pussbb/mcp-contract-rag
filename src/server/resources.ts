@@ -15,6 +15,7 @@ export function toManifest(c: Contract) {
     signature: c.signature,
     ...(c.description ? { description: c.description } : {}),
     usedBy: c.usedBy,
+    ...(c.alsoIn?.length ? { alsoIn: c.alsoIn } : {}),
   };
 }
 
