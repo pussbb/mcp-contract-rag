@@ -12,6 +12,7 @@
 
 ### Added
 
+- Optional typo-tolerant keyword search (`search.fuzzy`, off by default): `pg_trgm` word similarity finds names close to a query word, so `resetpasword` finds `resetPassword`. Pure PostgreSQL, no new extension or image.
 - `match_internal_utilities` (and the context hook) return copies of one export once: rows with the same name and signature, e.g. the same code indexed under nested service roots, are collapsed before the limit, and the other locations are listed in `alsoIn` (`service:path`). A different signature under the same name stays a separate result.
 - Optional semantic search for `match_internal_utilities` and the context hook: pgvector embeddings of exports from an OpenAI-compatible endpoint (LM Studio, Nomic Embed Text v2), merged with the keyword candidates. Settings under `embeddings:` (off by default). `docker-compose.yml` and CI now use `pgvector/pgvector:pg18`; run `docker compose pull postgres && yarn db:up` to switch an existing database (same data volume).
 - `find_endpoint` tool and FastAPI index: routes with full paths (router and `include_router` prefixes resolved across files), summary, description, tags, parameters, dependencies, request/response models with fields, handler file:line, from Python source without running the app. Setting `api.enabled`. Schema version 12.

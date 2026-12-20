@@ -13,7 +13,7 @@ export function createPool(): pg.Pool {
   return new pg.Pool({
     connectionString: config.database.url,
     max: config.database.poolSize,
-    options: `-c search_path=${config.database.schema},public`,
+    options: `-c search_path=${config.database.schema},public -c pg_trgm.word_similarity_threshold=${config.search.fuzzy.minSimilarity}`,
   });
 }
 

@@ -89,6 +89,14 @@ const schema = z.object({
     /** Across services, each service's best `perServiceMin` matches (relevance >= `perServiceMinRelevance`) are kept even when other services outscore them. 0 disables. */
     perServiceMin: int.default(1),
     perServiceMinRelevance: int.default(3),
+    /** Typo-tolerant name matching with pg_trgm word similarity (`resetpasword` finds `resetPassword`). Off by default. */
+    fuzzy: z.object({
+      enabled: bool.default(false),
+      /** Trigram word similarity (0..1) a name needs to a query word; sets `pg_trgm.word_similarity_threshold` for every connection. Lower finds more typos and more noise. */
+      minSimilarity: z.number().min(0.1).max(1).default(0.5),
+      /** Query words shorter than this are matched exactly only. */
+      minTokenLength: int.default(5),
+    }).prefault({}),
     /** Rows fetched from PostgreSQL before triage. */
     tier1Limit: int.default(12),
     /** Per keyword search, rows kept from each candidate source (full-text rank, name match) for scoring. */

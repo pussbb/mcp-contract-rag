@@ -74,16 +74,19 @@ const NORMALIZED_NAME = `replace(lower(entity_name), '_', '')`;
  * Builds the relevance score. Per token: 6 for an exact name, 4 for a name prefix, 3 for a name
  * substring, +1 each for description and signature (so 3 still means "a word is in the name").
  * A whole identifier from the query equal to the name scores 12, a prefix of it 6. When a query has
- * several tokens and every one matches somewhere, +3 rewards covering the whole question.
+ * several tokens and every one matches somewhere, +3 rewards covering the whole question. With
+ * `search.fuzzy.enabled`, a long token that is only close to a name (a typo) scores 2.
  */
-function buildRelevanceClause(tokens: string[], ids: string[], params: (string | number)[]): string {
+function buildRelevanceClause(tokens: string[], ids: string[], params: (string | number)[], fuzzyTokens: ReadonlySet<string> = new Set()): string {
   const push = (v: string) => `$${params.push(v)}`;
   const perToken = tokens.map((t) => {
     const sub = push(`%${escapeLikePattern(t)}%`);
     const prefix = push(`${escapeLikePattern(t)}%`);
     const exact = push(t);
+    // A typo-tolerant name match (pg_trgm word similarity at or above the session threshold) scores 2, below a real substring.
+    const fuzzy = fuzzyTokens.has(t) ? ` + CASE WHEN entity_name NOT ILIKE ${sub} AND ${push(t)} <% entity_name THEN 2 ELSE 0 END` : '';
     return {
-      score: `(CASE WHEN lower(entity_name) = ${exact} THEN 6 WHEN entity_name ILIKE ${prefix} THEN 4 WHEN entity_name ILIKE ${sub} THEN 3 ELSE 0 END
+      score: `(CASE WHEN lower(entity_name) = ${exact} THEN 6 WHEN entity_name ILIKE ${prefix} THEN 4 WHEN entity_name ILIKE ${sub} THEN 3 ELSE 0 END${fuzzy}
              + CASE WHEN description ILIKE ${sub} THEN 1 ELSE 0 END
              + CASE WHEN signature ILIKE ${sub} THEN 1 ELSE 0 END)`,
       hit: `(entity_name ILIKE ${sub} OR description ILIKE ${sub} OR signature ILIKE ${sub})::int`,
@@ -221,7 +224,9 @@ async function searchExportsBy(pool: pg.Pool, query: string, limit: number, serv
   const tokens = tokenize(query);
   if (!tokens.length) return [];
   const params: (string | number)[] = [];
-  const relevanceClause = buildRelevanceClause(tokens, identifiers(query), params);
+  const { fuzzy } = config.search;
+  const fuzzyTokens = new Set(fuzzy.enabled ? tokens.filter((t) => t.length >= fuzzy.minTokenLength) : []);
+  const relevanceClause = buildRelevanceClause(tokens, identifiers(query), params, fuzzyTokens);
 
   const candidates = buildCandidateFilter(tokens, params);
   let scope = '';
@@ -250,12 +255,17 @@ async function searchExportsBy(pool: pg.Pool, query: string, limit: number, serv
     semRelevance = ` + COALESCE((SELECT CASE WHEN rnk <= ${Math.trunc(config.embeddings.topCount)} THEN ${Math.trunc(config.embeddings.topRelevance)} ELSE 3 END FROM sem WHERE sem.id = e.id), 0)`;
     semRank = ' + COALESCE((SELECT sim FROM sem WHERE sem.id = e.id), 0)';
   }
+  // Names close to a token (`token <% name` uses the trigram index at pg_trgm.word_similarity_threshold).
+  const fuzzyCandidates = fuzzyTokens.size
+    ? `\n      UNION\n      (SELECT e.id FROM codebase_exports e WHERE (${[...fuzzyTokens].map((t) => `$${params.push(t)} <% e.entity_name`).join(' OR ')})${scope}
+        ORDER BY e.priority_score DESC LIMIT ${cap})`
+    : '';
   const cte = `${semCte}cand AS (
       (SELECT e.id FROM codebase_exports e WHERE ${candidates.ts}${scope}
         ORDER BY ts_rank_cd(e.search_tsv, ${candidates.query}, 32) DESC, e.priority_score DESC LIMIT ${cap})
       UNION
       (SELECT e.id FROM codebase_exports e WHERE (${candidates.name})${scope}
-        ORDER BY e.priority_score DESC LIMIT ${cap})${semCandidates})`;
+        ORDER BY e.priority_score DESC LIMIT ${cap})${fuzzyCandidates}${semCandidates})`;
   params.push(minRelevance, limit);
   const { rows } = await pool.query(
     rankedSql({
