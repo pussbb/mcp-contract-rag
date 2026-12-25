@@ -1,6 +1,6 @@
 ---
 name: refactoring-patterns
-description: 'Apply named refactoring transformations to improve code structure without changing behavior. Use when the user mentions "refactor this", "code smells", "extract method", "replace conditional", "technical debt", "move method", "inline variable", "decompose conditional", or "clean up this messy code". Also trigger when cleaning up legacy code, preparing code for new features by restructuring, or identifying which transformation fits a specific code smell. Covers smell-driven refactoring, safe transformation sequences, and testing guards. For code-quality foundations, see clean-code. For managing complexity, see software-design-philosophy.'
+description: 'Apply named refactoring transformations to improve code structure without changing behavior. Use when the user mentions "refactor this", "code smells", "extract method", "replace conditional", "technical debt", "move method", "inline variable", "decompose conditional", or "clean up this messy code". Also trigger when cleaning up legacy code, preparing code for new features by restructuring, or identifying which transformation fits a specific code smell. Covers smell-driven refactoring, safe transformation sequences, and testing guards.'
 license: MIT
 metadata:
   author: wondelai
@@ -16,15 +16,6 @@ A disciplined approach to improving the internal structure of existing code with
 **Refactoring is not rewriting. It is a sequence of small, behavior-preserving transformations, each backed by tests.** You never change what the code does — only how it is organized. Big-bang rewrites fail because they combine structural change with behavioral change, making it impossible to know which broke things.
 
 **The foundation:** Bad code is a natural consequence of delivering under time pressure, not a character flaw. Code smells are objective signals of degraded structure; the smell catalog tells you *where* to look, and the refactoring catalog tells you *what to do*.
-
-## Scoring
-
-**Goal: 10/10.** Score structural quality by how many of the eight [Quick Diagnostic](#quick-diagnostic) rows pass — `score = round(passed / 8 × 10)`, adjusting down when a single smell is severe. Bands:
-- **9-10**: no obvious smells remain, each function does one thing, names reveal intent, duplication is eliminated, conditionals use polymorphism where apt, and tests cover the refactored paths.
-- **5-6**: a few smells remain (a Long Method, some duplication) but structure is mostly sound.
-- **≤3**: pervasive smells — tangled conditionals, God classes, duplication everywhere — or no tests to refactor safely.
-
-Always state the current score, name the smells driving it down, and list the specific refactorings needed to reach 10/10.
 
 ## The Refactoring Patterns Framework
 
@@ -151,7 +142,7 @@ See [references/simplifying-conditionals.md](references/simplifying-conditionals
 
 ### 6. Safe Refactoring Workflow
 
-**Core concept:** Refactoring is only safe when wrapped in tests. The workflow is mechanical: run tests (green), apply one small transformation, run tests (green), commit. If tests go red, revert — don't debug a broken refactoring.
+**Core concept:** Refactoring is only safe when wrapped in tests. The workflow is mechanical: run tests (green), apply one small transformation, run tests (green), and commit if the user has asked for commits. If tests go red, revert — don't debug a broken refactoring.
 
 **Why it works:** Small steps make the failure obvious (it was the last thing you did) and reverting costs seconds; debugging a failed big-bang rewrite costs days.
 
@@ -179,7 +170,7 @@ See [references/refactoring-workflow.md](references/refactoring-workflow.md) bef
 |---------|-------------|-----|
 | Refactoring without tests | No safety net to detect behavior change | Write characterization tests first |
 | Big-bang rewrite | Mixes structural and behavioral change; undebuggable | Smallest possible steps, tests after each |
-| Refactoring while adding features | Two hats at once — neither change verifiable | Refactor first (commit), then add feature (commit) |
+| Refactoring while adding features | Two hats at once — neither change verifiable | Refactor first, then add the feature, as two separate changes |
 | Renaming without updating callers | Broken build or dead code | Use IDE rename; search all references |
 | Extracting too many tiny methods | Indirection without clarity when names are poor | Each name must remove the need to read the body |
 | Ignoring the smell catalog | Reinvents fixes instead of applying proven recipes | Learn named smells; each maps to refactorings |
@@ -196,7 +187,7 @@ See [references/refactoring-workflow.md](references/refactoring-workflow.md) bef
 | Does each class have one reason to change? | Divergent Change or Large Class | Extract Class to separate responsibilities |
 | Are there duplicated code blocks? | The most expensive smell | Extract shared logic into common method/base class |
 | Do conditionals use polymorphism where apt? | Switch Statements remain | Replace Conditional with Polymorphism |
-| Are you committing after each step? | Risk losing work, mixing changes | Commit after every green-to-green transformation |
+| Is each step a separate, tested change? | Risk losing work, mixing changes | Run the tests after every transformation; commit each one when the user has asked for commits |
 | Is the code easier to read after your change? | Refactoring added complexity | Revert and try a different approach |
 
 ## Further Reading
