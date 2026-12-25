@@ -189,7 +189,7 @@ export async function sessionHook(event: HookEvent = {}): Promise<SessionOutput>
   let notice: string | null = null;
   try {
     if (event.cwd && skillStatus(event.cwd) === 'stale') {
-      notice = `contract-rag: the skill in ${event.cwd}/.claude/skills is outdated. Run \`yarn install-skill ${event.cwd}\` in the contract-rag checkout (and install-hooks) to update it.`;
+      notice = `contract-rag: the skill in ${event.cwd}/.claude/skills is outdated. Run \`npx contract-rag init\` there (or \`yarn install-skill ${event.cwd}\` in the contract-rag checkout) to update it.`;
     }
   } catch {
     // an unreadable project config must not hide the index summary

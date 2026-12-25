@@ -72,7 +72,7 @@ All database writes happen in Node, in one transaction per service under an advi
 
 ## Not implemented yet
 
-- **HTTP transport.** Streamable HTTP is now implemented with session management and graceful shutdown. Set `server.transport: http` in `contract-rag.yaml` to use it. The server provides a `/health` endpoint and supports session persistence via `x-mcp-session-id` header.
+- **HTTP transport.** Set `server.transport: http` in `contract-rag.yaml`. The endpoint `/mcp` is stateless: each request gets its own server instance, and there are no sessions. It serves clients of the 2026-07-28 protocol and older ones. `/health` reports that the server is up.
 - **Cross-service links.** Edges stay inside one service. Frontend-to-backend API relations are not modelled. This requires significant design work to define detection mechanisms (automatic vs configuration-based) and database schema updates.
 - **Python details.** Imports inside functions are now tracked. Module-level constants, `__all__`, and type aliases (PEP 526) are now extracted. Function signatures include type annotations for parameters and return types. Absolute imports resolve from the service root or `src/`.
 - **.NET depth.** Nested types (up to depth 3) and extension methods are now indexed. Type references are matched by simple name, so two same-named types in visible namespaces both get an edge. `global using` is not yet tracked.

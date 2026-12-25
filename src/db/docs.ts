@@ -65,6 +65,17 @@ export async function upsertDocs(client: pg.PoolClient, service: string, docs: D
   );
 }
 
+/** Stores a new size and mtime for documents whose content did not change, so the next sync skips reading them. */
+export async function touchDocs(client: pg.PoolClient, service: string, docs: Pick<DocRecord, 'path' | 'size' | 'mtime'>[]): Promise<void> {
+  if (!docs.length) return;
+  await client.query(
+    `UPDATE codebase_docs d SET size_bytes = t.s, mtime_ms = t.m
+       FROM unnest($2::text[], $3::bigint[], $4::bigint[]) AS t(p, s, m)
+      WHERE d.service_name = $1 AND d.file_path = t.p`,
+    [service, docs.map((d) => d.path), docs.map((d) => d.size), docs.map((d) => d.mtime)],
+  );
+}
+
 /** Delete documents that no longer exist. */
 export async function deleteDocs(client: pg.PoolClient, service: string, paths: string[]): Promise<void> {
   if (!paths.length) return;

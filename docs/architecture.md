@@ -14,15 +14,16 @@ Single lightweight Node.js runtime.
 
 ```
 mcp-contract-rag/
-├── .claude/
-│   ├── settings.json          # PreToolUse hook registration
-│   └── (hooks now live in src/hooks, see hooks.md)
 ├── database/schema.sql        # PostgreSQL schema
 ├── docs/architecture.md       # this file
+├── templates/                 # project skill, example plugin
 └── src/
-    ├── parser/indexer.js      # crawl, MD5 skip, Babel AST extraction
+    ├── db/                    # all SQL, nowhere else (test/sql-location.test.ts)
+    ├── parser/                # crawl, mtime + MD5 skip, extractors, sync
     ├── triage/                # OpenAI-compatible / Anthropic client + fallback
-    └── server/                # MCP tools + dynamic resources (resources.js)
+    ├── plugins/               # checks, databases, user plugins (plugins.md)
+    ├── hooks/                 # Claude Code hooks (hooks.md)
+    └── server/                # MCP tools, prompts, resources, stdio and HTTP
 ```
 
 ## 3. Storage (PostgreSQL)
@@ -60,6 +61,7 @@ Index state is kept aligned automatically, with no manual indexing step.
 1. A prompt in Claude Code leads to an MCP tool call.
 2. The MCP server syncs the index itself before each tool call (throttled by `sync.minIntervalMs`); before that this was a `PreToolUse` hook running `contract-rag hook sync`, see [`hooks.md`](./hooks.md).
 3. The hook walks the workspace and compares each file's MD5 with `codebase_files`. Unchanged files are skipped.
+   Each service root is walked once per sync and the list is shared by the code, docs, translation and GraphQL steps; docs use the same size + mtime check. When an extractor process fails (missing Python or .NET), its files keep their old rows and are stored without a hash, so they are retried: by the next `yarn index`, or by a running server after five minutes.
 4. For changed files, Babel parses the AST and extracts exported interfaces. Imports are resolved through `tsconfig-paths`, and one transaction updates PostgreSQL.
 
 ### B. Local LLM triage and context compression
@@ -74,6 +76,16 @@ For a call such as `match_internal_utilities(query: "currency conversion")`:
 ### C. Dynamic JSON resources
 
 Instead of static Markdown docs, the server exposes MCP resources such as `codebase://exports/high-priority`. Each read runs a live PostgreSQL query and returns a JSON manifest of interfaces.
+
+### D. Prompts
+
+`reuse-check`, `impact` and `unused-code` (`src/server/prompts.ts`) are ready-made workflows over the tools. Claude Code lists them as `/mcp__contract-rag__<name>`.
+
+### E. Protocol
+
+The server uses the MCP TypeScript SDK v2 and serves the 2026-07-28 protocol and older clients from one factory (`createMcpServer`). HTTP is stateless: one server instance per request over the shared pool. State that outlives a request (the sync gate, running checks) belongs to the process, not to a session. `match_internal_utilities` and `find_symbol` carry `anthropic/alwaysLoad`, so Claude Code does not defer them.
+
+Not used on purpose: the Tasks extension (`run_check` answers `running` and `check_results` polls, which works with every client), MCP Apps (no UI), and Roots, Sampling and Logging (deprecated in 2026-07-28).
 
 ## 5. Intended benefits
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { formatContext, nudgeTerm } from '../src/hooks/handlers.js';
 import { unseen } from '../src/hooks/seen.js';
-import { installHooks, installSkill, skillStatus, distStatus } from '../src/hooks/install.js';
+import { ALLOW_RULES, installHooks, installSkill, skillStatus, distStatus } from '../src/hooks/install.js';
 import type { Contract } from '../src/db/index.js';
 
 const project = () => mkdtempSync(path.join(tmpdir(), 'crag-proj-'));
@@ -86,20 +86,30 @@ test('--allow-tools adds the permission rule once, keeps other rules, and uninst
 
   installHooks({ projectDir: dir, allowTools: true });
   installHooks({ projectDir: dir, allowTools: true });
-  assert.deepEqual(read(file).permissions, { allow: ['Bash(ls)', 'mcp__contract-rag'], deny: ['Bash(rm:*)'] });
+  assert.deepEqual(read(file).permissions, { allow: ['Bash(ls)', ...ALLOW_RULES], deny: ['Bash(rm:*)'] });
 
   installHooks({ projectDir: dir }); // plain re-install leaves the user's permissions alone
-  assert.deepEqual(read(file).permissions.allow, ['Bash(ls)', 'mcp__contract-rag']);
+  assert.deepEqual(read(file).permissions.allow, ['Bash(ls)', ...ALLOW_RULES]);
 
   installHooks({ projectDir: dir, uninstall: true });
   assert.deepEqual(read(file), { permissions: { allow: ['Bash(ls)'], deny: ['Bash(rm:*)'] } });
+});
+
+test('--allow-tools replaces the old whole-server rule, which would also allow plugin tools', () => {
+  const dir = project();
+  const file = path.join(dir, '.claude', 'settings.local.json');
+  mkdirSync(path.dirname(file));
+  writeFileSync(file, JSON.stringify({ permissions: { allow: ['mcp__contract-rag'] } }));
+  installHooks({ projectDir: dir, allowTools: true });
+  assert.deepEqual(read(file).permissions.allow, ALLOW_RULES);
+  assert.ok(!ALLOW_RULES.some((r) => r === 'mcp__contract-rag' || r.endsWith('run_check')));
 });
 
 test('--allow-tools on an empty project, then uninstall, leaves no permissions behind', () => {
   const dir = project();
   const file = path.join(dir, '.claude', 'settings.local.json');
   installHooks({ projectDir: dir, allowTools: true });
-  assert.deepEqual(read(file).permissions, { allow: ['mcp__contract-rag'] });
+  assert.deepEqual(read(file).permissions, { allow: ALLOW_RULES });
   installHooks({ projectDir: dir, uninstall: true });
   assert.deepEqual(read(file), {});
 });

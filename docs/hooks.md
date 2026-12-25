@@ -1,6 +1,6 @@
 # Claude Code hooks: integrating contract-rag into a project
 
-contract-rag is installed once and used from the projects you want to index. Claude Code hooks are how it plugs into those projects' sessions without anyone remembering to call it. The hooks are not part of this repository's own workflow; `contract-rag install-hooks` adds them to the project that uses contract-rag.
+contract-rag is installed in a project (`npx mcp-contract-rag init`, which also adds the hooks) or used from one checkout for several projects. In a local install the hook commands start from `$CLAUDE_PROJECT_DIR`, so `--shared` settings work for the whole team; the rest of this section is about a checkout. Claude Code hooks are how it plugs into those projects' sessions without anyone remembering to call it. The hooks are not part of this repository's own workflow; `contract-rag install-hooks` adds them to the project that uses contract-rag.
 
 ```
 cd /path/to/my-project
@@ -8,9 +8,9 @@ cd /path/to/my-project
 claude mcp add contract-rag -- ...        # the command install-hooks prints
 ```
 
-Or from this checkout: `yarn contract-rag install-hooks /path/to/my-project`. Add `--allow-tools` to also write `permissions.allow: ["mcp__contract-rag"]`, so the read-only tools run without approval prompts (opt-in; `uninstall-hooks` removes the rule again). Use `--shared` to write the committed `.claude/settings.json` instead of the untracked `.claude/settings.local.json` (the default, because the commands contain absolute paths to this checkout). `uninstall-hooks` removes only the entries it added. Both are idempotent and leave your other settings and hooks alone.
+Or from this checkout: `yarn contract-rag install-hooks /path/to/my-project`. Add `--allow-tools` to also write one `permissions.allow` rule per built-in tool, so these read-only tools run without approval prompts; `run_check`, `db_query` and plugin tools still ask (opt-in; `uninstall-hooks` removes the rules again). Use `--shared` to write the committed `.claude/settings.json` instead of the untracked `.claude/settings.local.json` (the default, because the commands contain absolute paths to this checkout). `uninstall-hooks` removes only the entries it added. Both are idempotent and leave your other settings and hooks alone.
 
-Also run `contract-rag install-skill [dir]` (or `yarn install-skill /path/to/my-project`) to write `../../compass-frontend/.claude/skills/contract-rag` into the project. It comes from `templates/skill/SKILL.md`, lists the project's indexed service names, and tells agents when to use the tools instead of grep. Re-run it after changing `services` in `contract-rag.yaml`. The MCP server also sends the same guidance (use the index instead of grep/find, which tool for which question) as server `instructions` on connect (`src/server/index.ts`), so agents get it even in projects without the skill.
+Also run `contract-rag install-skill [dir]` (or `yarn install-skill /path/to/my-project`) to write `.claude/skills/contract-rag` into the project. It comes from `templates/skill/SKILL.md`, lists the project's indexed service names, and tells agents when to use the tools instead of grep. Re-run it after changing `services` in `contract-rag.yaml`. The MCP server also sends the same guidance (use the index instead of grep/find, which tool for which question) as server `instructions` on connect (`src/server/mcp.ts`), so agents get it even in projects without the skill.
 
 For detailed MCP server registration examples (stdio and HTTP transport), see [`mcp-registration.md`](./mcp-registration.md).
 

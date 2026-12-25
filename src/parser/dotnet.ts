@@ -35,7 +35,8 @@ export async function ensureExtractorBuilt(log: (m: string) => void): Promise<vo
 
 export async function analyzeDotnet(files: Record<string, string>, log: (m: string) => void): Promise<Map<string, Analysis>> {
   await ensureExtractorBuilt(log);
-  const parsed = await runExtractor(config.languages.csharp.command, [DLL], files);
+  // Roll forward: a machine with only a newer .NET than the extractor targets can still run it.
+  const parsed = await runExtractor(config.languages.csharp.command, ['--roll-forward', 'Major', DLL], files);
   const out = new Map<string, Analysis>();
   for (const [rel, result] of Object.entries(parsed)) {
     if (result.error) {

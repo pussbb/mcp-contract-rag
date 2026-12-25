@@ -1,0 +1,82 @@
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type pg from 'pg';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { readOnlyQuery } from '../db/index.js';
+import { logError } from '../log.js';
+import { BUILTIN_TOOLS } from '../server/tool-names.js';
+import { checksPlugin } from './checks.js';
+import { databasePlugin } from './database.js';
+import type { Plugin, PluginApi, PluginFactory } from './types.js';
+
+const QUERY_LIMITS = { maxRows: 1000, timeoutMs: 10_000 };
+const TOOL_NAME = /^[a-z][a-z0-9_]{1,63}$/;
+
+/** Throws when what a factory returned is not a usable plugin, or when a tool name is already `taken`. */
+export function validatePlugin(value: unknown, taken: ReadonlySet<string>): Plugin {
+  const plugin = value as Plugin | null;
+  if (!plugin || typeof plugin !== 'object' || typeof plugin.name !== 'string' || !Array.isArray(plugin.tools)) {
+    throw new Error('the factory must return { name, tools: [...] }');
+  }
+  const own = new Set<string>();
+  for (const tool of plugin.tools) {
+    if (typeof tool?.name !== 'string' || !TOOL_NAME.test(tool.name)) throw new Error(`tool name ${JSON.stringify(tool?.name)} must be snake_case`);
+    if (taken.has(tool.name) || own.has(tool.name)) throw new Error(`tool name "${tool.name}" is already in use`);
+    if (typeof tool.description !== 'string' || !tool.description) throw new Error(`tool "${tool.name}" needs a description`);
+    if (typeof tool.run !== 'function') throw new Error(`tool "${tool.name}" needs a run function`);
+    if (tool.inputSchema && typeof tool.inputSchema.safeParse !== 'function') throw new Error(`tool "${tool.name}": inputSchema must be z.object({...}) from the z passed to the factory`);
+    own.add(tool.name);
+  }
+  return plugin;
+}
+
+async function loadModule(file: string, api: PluginApi): Promise<unknown> {
+  const mod = (await import(pathToFileURL(file).href)) as { default?: PluginFactory };
+  if (typeof mod.default !== 'function') throw new Error('the module must default-export a function (api) => ({ name, tools })');
+  return mod.default(api);
+}
+
+/**
+ * Loads the built-in plugins that are configured (`checks`, `databases`), then the modules in `plugins`.
+ * A plugin that fails to load is logged and left out: it never stops the server.
+ */
+export async function loadPlugins(pool: pg.Pool, onError: (file: string, err: unknown) => void = (file, err) => logError(`plugin ${file} not loaded`, err)): Promise<Plugin[]> {
+  const plugins: Plugin[] = [];
+  const taken = new Set<string>(BUILTIN_TOOLS);
+  const add = async (label: string, create: () => unknown) => {
+    try {
+      const plugin = validatePlugin(await create(), taken);
+      for (const tool of plugin.tools) taken.add(tool.name);
+      plugins.push(plugin);
+    } catch (err) {
+      onError(label, err);
+    }
+  };
+
+  if (config.checks.commands.length) await add('checks', () => checksPlugin(pool));
+  if (config.databases.length) await add('databases', () => databasePlugin());
+  for (const entry of config.plugins) {
+    await add(entry.path, () =>
+      loadModule(path.resolve(config.baseDir, entry.path), {
+        z,
+        options: entry.options,
+        baseDir: config.baseDir,
+        services: config.services.map(({ name, root }) => ({ name, root })),
+        query: (sql, params = []) => readOnlyQuery(pool, sql, params, QUERY_LIMITS),
+        log: (message) => console.error(`[contract-rag plugin ${entry.path}] ${message}`),
+      }));
+  }
+  return plugins;
+}
+
+/** Closes every plugin; a failing one is logged. */
+export async function closePlugins(plugins: Plugin[]): Promise<void> {
+  await Promise.all(plugins.map(async (p) => {
+    try {
+      await p.close?.();
+    } catch (err) {
+      logError(`plugin ${p.name} did not close cleanly`, err);
+    }
+  }));
+}

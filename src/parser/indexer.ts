@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type pg from 'pg';
 import { srcPath } from '../paths.js';
 import { embedPending } from '../embeddings/index.js';
+import { Breaker } from '../triage/breaker.js';
+import { walkFiles } from './walk.js';
 import { watchServices } from './watch.js';
 import { describeError, logError } from '../log.js';
 import { config, languageOf, SOURCE_EXTENSIONS, type Language, type ServiceConfig } from '../config.js';
@@ -12,7 +14,7 @@ import {
   createPool, deleteFiles, deleteService, deleteAll, ensureSchema, inSyncTransaction, loadStoredFiles, recomputePriority,
   replaceEdges, replaceExports, replaceExternalDeps, replaceFieldUsage, upsertFiles,
   type DependencyRecord, type EdgeRecord, type ExportRecord, type FieldUsageRecord, type FileRecord, type StoredFile,
-  loadStoredDocs, upsertDocs, deleteDocs, type DocRecord,
+  loadStoredDocs, upsertDocs, touchDocs, deleteDocs, type DocRecord,
   loadStoredTranslationFiles, deleteTranslationFiles, replaceTranslationFiles, replaceTranslationUsage, getUsageScanState, setUsageScanState,
   type TranslationFileRecord, type TranslationUsageRecord,
   loadStoredGraphqlFiles, replaceGraphqlFiles, replaceGraphqlRows, pruneGraphql, getGraphqlScanState, setGraphqlScanState,
@@ -23,7 +25,7 @@ import { analyzeDotnet, packageForNamespace, resolveDotnetEdges } from './dotnet
 import { runExtractor } from './external.js';
 import { analyzeSource, type Analysis } from './extract.js';
 import { createResolver, externalPackage, type Resolver } from './resolve.js';
-import { crawlDocs, extractDocs, getChangedDocPaths } from './docs.js';
+import { crawlDocs, extractDocs, getChangedDocPaths, isDocFile } from './docs.js';
 import { resolveEndpoints, type ApiFacts } from './api.js';
 import { findEmbeddedGraphql, GRAPHQL_EXTENSIONS, graphqlScanSignature, isGraphqlFile, isGraphqlSource, parseGraphqlText } from './graphql.js';
 import { findTranslationUsages, isTranslationFile, TRANSLATION_EXTENSIONS, parseLocaleFile, usageScanSignature } from './translations.js';
@@ -49,33 +51,21 @@ export interface SyncOptions {
 // Converts platform-specific path separators to POSIX-style (forward slashes)
 const toPosix = (p: string) => p.split(path.sep).join('/');
 
-/** Walks `root`, skipping ignored directories, and returns relative posix paths accepted by `accept`. */
-async function walkFiles(root: string, extraIgnoreDirs: string[], accept: (name: string) => boolean): Promise<string[]> {
-  const ignored = new Set([...config.ignore.dirs, ...extraIgnoreDirs]);
-  const files: string[] = [];
+/** Every file under a service root, listed once per sync and shared by the code, docs, translation and GraphQL steps. */
+type Listing = readonly string[];
 
-  async function walk(dir: string): Promise<void> {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        if (!ignored.has(entry.name)) await walk(path.join(dir, entry.name));
-      } else if (entry.isFile() && accept(entry.name)) {
-        files.push(toPosix(path.relative(root, path.join(dir, entry.name))));
-      }
-    }
-  }
+const isSourceFile = (rel: string): boolean => {
+  const name = path.posix.basename(rel);
+  return SOURCE_EXTENSIONS.includes(path.extname(name)) && !config.ignoreFiles.some((re) => re.test(name));
+};
 
-  await walk(root);
-  return files.sort();
-}
-
-export function crawl(root: string, extraIgnoreDirs: string[] = []): Promise<string[]> {
-  return walkFiles(root, extraIgnoreDirs, (name) =>
-    SOURCE_EXTENSIONS.includes(path.extname(name)) && !config.ignoreFiles.some((re) => re.test(name)));
+export async function crawl(root: string, extraIgnoreDirs: string[] = []): Promise<string[]> {
+  return (await walkFiles(root, extraIgnoreDirs)).filter(isSourceFile);
 }
 
 /** Extracts NuGet package IDs from .csproj files in the service. */
-async function readPackageReferences(root: string, extraIgnoreDirs: string[]): Promise<string[]> {
-  const projects = await walkFiles(root, extraIgnoreDirs, (name) => name.endsWith('.csproj'));
+async function readPackageReferences(root: string, listing: Listing): Promise<string[]> {
+  const projects = listing.filter((rel) => rel.endsWith('.csproj'));
   const ids = new Set<string>();
   await mapLimit(projects, IO_CONCURRENCY, async (proj) => {
     const xml = await readFile(path.join(root, proj), 'utf8');
@@ -108,7 +98,7 @@ const EMPTY: Analysis = { exports: [], imports: [], fieldUsage: [] };
 async function collectFileMetadata(
   rels: string[],
   root: string,
-  stored: Map<string, StoredFile>,
+  stored: ReadonlyMap<string, StoredFile>,
 ): Promise<{ texts: Map<string, string>; hashes: Map<string, string>; meta: Map<string, { size: number; mtime: number }> }> {
   const texts = new Map<string, string>();
   const hashes = new Map<string, string>();
@@ -133,9 +123,34 @@ async function collectFileMetadata(
   return { texts, hashes, meta };
 }
 
-/** TypeScript is parsed in-process; Python and C# go through one extractor process each. */
-async function analyzeAll(rels: string[], textOf: (rel: string) => string, log: (m: string) => void): Promise<Map<string, Analysis>> {
+/** After an extractor process failed, this process leaves it alone for a while: a failing C# build can take a minute, and every tool call syncs. */
+const EXTRACTOR_COOLDOWN_MS = 5 * 60_000;
+const extractorBreakers = { python: new Breaker(() => EXTRACTOR_COOLDOWN_MS), csharp: new Breaker(() => EXTRACTOR_COOLDOWN_MS) };
+
+/** Runs an out-of-process extractor. Returns null when it failed now or within the cooldown. */
+async function tryExtractor<T>(language: keyof typeof extractorBreakers, run: () => Promise<T>, log: (m: string) => void): Promise<T | null> {
+  const breaker = extractorBreakers[language];
+  if (breaker.isOpen) return null;
+  try {
+    return await run();
+  } catch (err) {
+    breaker.fail();
+    logFailure(log, `${language} extractor failed`, err);
+    return null;
+  }
+}
+
+const runPythonExtractor = (sources: Record<string, string>, log: (m: string) => void) =>
+  tryExtractor('python', () => runExtractor(config.languages.python.command, [PY_EXTRACTOR], sources), log);
+
+/**
+ * TypeScript is parsed in-process; Python and C# go through one extractor process each. When that process itself
+ * fails, its files are returned in `failed` instead of as empty analyses, so the caller keeps what it has.
+ */
+async function analyzeAll(rels: string[], textOf: (rel: string) => string, log: (m: string) => void): Promise<{ analyses: Map<string, Analysis>; failed: Set<string> }> {
   const out = new Map<string, Analysis>();
+  // Files whose extractor process did not run at all (missing runtime, crash), as opposed to files that do not parse.
+  const failed = new Set<string>();
   const py: Record<string, string> = {};
   const cs: Record<string, string> = {};
   for (const rel of rels) {
@@ -152,26 +167,19 @@ async function analyzeAll(rels: string[], textOf: (rel: string) => string, log: 
     }
   }
   if (Object.keys(py).length) {
-    try {
-      const parsed = await runExtractor(config.languages.python.command, [PY_EXTRACTOR], py);
-      for (const [rel, r] of Object.entries(parsed)) {
-        if (r.error) log(`parse failed: ${rel}: ${r.error}`);
-        out.set(rel, r.error ? EMPTY : { exports: r.exports, imports: r.imports, fieldUsage: [], ...(r.api ? { api: r.api } : {}) });
-      }
-    } catch (err) {
-      logFailure(log, 'python extractor failed', err);
-      for (const rel of Object.keys(py)) out.set(rel, EMPTY);
+    const parsed = await runPythonExtractor(py, log);
+    if (!parsed) for (const rel of Object.keys(py)) failed.add(rel);
+    for (const [rel, r] of Object.entries(parsed ?? {})) {
+      if (r.error) log(`parse failed: ${rel}: ${r.error}`);
+      out.set(rel, r.error ? EMPTY : { exports: r.exports, imports: r.imports, fieldUsage: [], ...(r.api ? { api: r.api } : {}) });
     }
   }
   if (Object.keys(cs).length) {
-    try {
-      for (const [rel, a] of await analyzeDotnet(cs, log)) out.set(rel, a);
-    } catch (err) {
-      logFailure(log, 'C# extractor failed', err);
-      for (const rel of Object.keys(cs)) out.set(rel, EMPTY);
-    }
+    const parsed = await tryExtractor('csharp', () => analyzeDotnet(cs, log), log);
+    if (!parsed) for (const rel of Object.keys(cs)) failed.add(rel);
+    for (const [rel, a] of parsed ?? []) out.set(rel, a);
   }
-  return out;
+  return { analyses: out, failed };
 }
 
 /** Builds edge and dependency records from file analyses. */
@@ -274,7 +282,8 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
   pool ??= createPool();
   try {
     await ensureSchema(pool);
-    const rels = await crawl(root, service.ignoreDirs);
+    const listing: Listing = await walkFiles(root, service.ignoreDirs);
+    const rels = listing.filter(isSourceFile);
 
     return await inSyncTransaction(pool, async (client) => {
       const stored = await loadStoredFiles(client, name);
@@ -293,28 +302,33 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
 
       await upsertFiles(client, name, touched.map(record));
       if (!changed.length && !removed.length) {
-        await syncDocs(client, name, root, service, log); // docs can change without any code change
-        await syncTranslations(client, service, rels, texts, changed, log);
-        await syncGraphql(client, service, rels, texts, changed, log);
+        await syncDocs(client, service, listing, log); // docs can change without any code change
+        await syncTranslations(client, service, listing, rels, texts, changed, log);
+        await syncGraphql(client, service, listing, rels, texts, changed, log);
         await syncApi(client, service, rels, new Map(), changed, removed, texts, log);
         return stats;
       }
 
-      const { structural, csChanged, edgeSources } = determineEdgeSources(rels, added, removed, changed);
+      const { csChanged, edgeSources: candidates } = determineEdgeSources(rels, added, removed, changed);
 
       // Load any missing file contents for edge analysis
-      await mapLimit(edgeSources.filter((rel) => !texts.has(rel)), IO_CONCURRENCY, async (rel) => {
+      await mapLimit(candidates.filter((rel) => !texts.has(rel)), IO_CONCURRENCY, async (rel) => {
         texts.set(rel, await readFile(path.join(root, rel), 'utf8'));
       });
       const resolve = createResolver(root, new Set(rels));
-      const analyses = await analyzeAll(edgeSources, textOf, log);
-      const packages = csChanged ? await readPackageReferences(root, service.ignoreDirs) : [];
+      const { analyses, failed } = await analyzeAll(candidates, textOf, log);
+      // A file its extractor could not read keeps its old rows and is stored without a hash, so a later sync retries it.
+      const edgeSources = candidates.filter((rel) => !failed.has(rel));
+      const analyzed = changed.filter((rel) => !failed.has(rel));
+      const retry = changed.filter((rel) => failed.has(rel));
+      if (retry.length) log(`${name}: ${retry.length} files not analyzed because their extractor failed; keeping the previous index and retrying later`);
+      const packages = csChanged ? await readPackageReferences(root, listing) : [];
 
       // Remove deleted files from the database
       await deleteFiles(client, name, removed);
 
       // Collect export rows for changed files
-      const changedSet = new Set(changed);
+      const changedSet = new Set(analyzed);
       const exportRows: ExportRecord[] = [];
       for (const rel of edgeSources) {
         const analysis = analyses.get(rel) ?? EMPTY;
@@ -347,8 +361,8 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
       }
 
       // Write all changes to the database
-      await upsertFiles(client, name, changed.map(record));
-      await replaceExports(client, name, changed, exportRows);
+      await upsertFiles(client, name, [...analyzed.map(record), ...retry.map((p) => ({ ...record(p), hash: '', mtime: 0 }))]);
+      await replaceExports(client, name, analyzed, exportRows);
       await replaceEdges(client, name, edgeSources, edges);
       await replaceExternalDeps(client, name, edgeSources, deps);
       await replaceFieldUsage(client, name, edgeSources, fieldUsageRows);
@@ -357,10 +371,10 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
       await recomputePriority(client, name);
 
       // Sync documentation files
-      await syncDocs(client, name, root, service, log);
-      await syncTranslations(client, service, rels, texts, changed, log);
-      await syncGraphql(client, service, rels, texts, changed, log);
-      await syncApi(client, service, rels, analyses, changed, removed, texts, log);
+      await syncDocs(client, service, listing, log);
+      await syncTranslations(client, service, listing, rels, texts, changed, log);
+      await syncGraphql(client, service, listing, rels, texts, changed, log);
+      await syncApi(client, service, rels, analyses, analyzed, removed, texts, log);
 
       return stats;
     });
@@ -370,8 +384,8 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
 }
 
 /** Docs under the service root plus those in its `docsDirs`; paths are relative to the root (`../docs/a.md` outside it). */
-export async function crawlServiceDocs(root: string, cfg: ServiceConfig, log: (m: string) => void = () => {}): Promise<string[]> {
-  const rels = new Set(await crawlDocs(root, cfg.ignoreDirs));
+export async function crawlServiceDocs(root: string, cfg: ServiceConfig, log: (m: string) => void = () => {}, listing?: Listing): Promise<string[]> {
+  const rels = new Set((listing ?? (await walkFiles(root, cfg.ignoreDirs))).filter(isDocFile));
   for (const dir of cfg.docsDirs) {
     const found = await crawlDocs(dir, cfg.ignoreDirs).catch((err: unknown) => {
       log(`${cfg.name}: docsDirs entry ${dir} is not readable, skipped: ${describeError(err)}`);
@@ -382,34 +396,29 @@ export async function crawlServiceDocs(root: string, cfg: ServiceConfig, log: (m
   return [...rels].sort();
 }
 
-/** Sync documentation files separately from source code. */
-async function syncDocs(client: pg.PoolClient, service: string, root: string, cfg: ServiceConfig, log: (m: string) => void): Promise<void> {
-  const docRels = await crawlServiceDocs(root, cfg, log);
+/** Syncs documentation files. Like source files, they are skipped by size + mtime first, then by MD5. */
+async function syncDocs(client: pg.PoolClient, cfg: ServiceConfig, listing: Listing, log: (m: string) => void): Promise<void> {
+  const { name: service, root } = cfg;
+  const docRels = await crawlServiceDocs(root, cfg, log, listing);
   const stored = await loadStoredDocs(client, service);
+  const { hashes, meta } = await collectFileMetadata(docRels, root, stored);
 
-  const removed = [...stored.keys()].filter((p) => !docRels.includes(p));
+  const removed = [...stored.keys()].filter((p) => !hashes.has(p));
   const added = docRels.filter((p) => !stored.has(p));
-
-  // Compute hashes for changed detection
-  const hashes = new Map<string, string>();
-  for (const rel of docRels) {
-    const content = await readFile(path.join(root, rel), 'utf8');
-    hashes.set(rel, createHash('md5').update(content).digest('hex'));
-  }
-
   const changed = getChangedDocPaths(docRels, stored, hashes);
+  const touched = docRels.filter((p) => {
+    const prev = stored.get(p);
+    const m = meta.get(p)!;
+    return prev?.hash === hashes.get(p) && (prev?.size !== m.size || prev?.mtime !== m.mtime);
+  });
 
+  await touchDocs(client, service, touched.map((p) => ({ path: p, ...meta.get(p)! })));
   if (!removed.length && !added.length && !changed.length) return;
 
   log(`Syncing docs: ${added.length} added, ${changed.length} changed, ${removed.length} removed`);
-
   await deleteDocs(client, service, removed);
-
-  const toExtract = [...added, ...changed];
-  const extracted = await extractDocs(root, toExtract);
-  const docRecords: DocRecord[] = extracted.map((d) => ({ ...d, service }));
-
-  await upsertDocs(client, service, docRecords);
+  const extracted = await extractDocs(root, [...added, ...changed]);
+  await upsertDocs(client, service, extracted.map((d) => ({ ...d, service })));
 }
 
 /**
@@ -420,6 +429,7 @@ async function syncDocs(client: pg.PoolClient, service: string, root: string, cf
 async function syncTranslations(
   client: pg.PoolClient,
   service: ServiceConfig,
+  listing: Listing,
   sources: string[],
   texts: Map<string, string>,
   changed: string[],
@@ -428,10 +438,10 @@ async function syncTranslations(
   const { name, root } = service;
   if (!config.translations.enabled) return;
 
-  const localeRels = await walkFiles(root, service.ignoreDirs, (n) => TRANSLATION_EXTENSIONS.includes(path.extname(n).toLowerCase()))
-    .then((all) => all.filter(isTranslationFile));
+  const localeRels = listing.filter((rel) => TRANSLATION_EXTENSIONS.includes(path.extname(rel).toLowerCase()) && isTranslationFile(rel));
   const stored = await loadStoredTranslationFiles(client, name);
-  const removed = [...stored.keys()].filter((p) => !localeRels.includes(p));
+  const current = new Set(localeRels);
+  const removed = [...stored.keys()].filter((p) => !current.has(p));
   const records: TranslationFileRecord[] = [];
   await mapLimit(localeRels, IO_CONCURRENCY, async (rel) => {
     const abs = path.join(root, rel);
@@ -483,6 +493,7 @@ async function syncTranslations(
 async function syncGraphql(
   client: pg.PoolClient,
   service: ServiceConfig,
+  listing: Listing,
   sources: string[],
   texts: Map<string, string>,
   changed: string[],
@@ -492,9 +503,9 @@ async function syncGraphql(
   if (!config.graphql.enabled) return;
 
   const isGql = (n: string) => GRAPHQL_EXTENSIONS.includes(path.extname(n).toLowerCase());
-  const found = new Set((await walkFiles(root, service.ignoreDirs, isGql)));
+  const found = new Set(listing.filter(isGql));
   for (const dir of service.graphqlDirs) {
-    const extra = await walkFiles(dir, service.ignoreDirs, isGql).catch((err: unknown) => {
+    const extra = await walkFiles(dir, service.ignoreDirs).then((all) => all.filter(isGql)).catch((err: unknown) => {
       log(`${name}: graphqlDirs entry ${dir} is not readable, skipped: ${describeError(err)}`);
       return [] as string[];
     });
@@ -573,13 +584,9 @@ async function syncApi(
     await mapLimit(missing, IO_CONCURRENCY, async (rel) => {
       sources[rel] = texts.get(rel) ?? (await readFile(path.join(root, rel), 'utf8'));
     });
-    try {
-      for (const [rel, r] of Object.entries(await runExtractor(config.languages.python.command, [PY_EXTRACTOR], sources))) {
-        if (r.api) fresh.set(rel, r.api);
-      }
-    } catch (err) {
-      logFailure(log, 'python extractor failed (api)', err);
-    }
+    const parsed = await runPythonExtractor(sources, log);
+    if (!parsed) return; // keep the stored endpoints; the scan state is unchanged, so a later sync tries again
+    for (const [rel, r] of Object.entries(parsed)) if (r.api) fresh.set(rel, r.api);
   }
   await replaceApiFacts(client, name, wanted, fresh);
 
@@ -614,58 +621,35 @@ function parseArgs(argv: string[]): Record<string, string> {
   );
 }
 
+/** Runs a delete in one transaction under the sync lock, on a pool of its own. */
+async function runReset(reset: (client: pg.PoolClient) => Promise<void>): Promise<void> {
+  const pool = createPool();
+  try {
+    await ensureSchema(pool);
+    await inSyncTransaction(pool, reset);
+  } finally {
+    await pool.end();
+  }
+}
+
 export async function runIndexCli(argv: string[]): Promise<void> {
   const args = parseArgs(argv);
 
-  // Handle reset commands
   if (args['reset-all'] !== undefined) {
-    const pool = createPool();
-    try {
-      await ensureSchema(pool);
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        await client.query('SELECT pg_advisory_xact_lock(7_340_121)');
-        await deleteAll(client);
-        await client.query('COMMIT');
-        console.info('Database reset: all data deleted');
-      } catch (err) {
-        await client.query('ROLLBACK');
-        throw err;
-      } finally {
-        client.release();
-      }
-    } finally {
-      await pool.end();
-    }
+    await runReset(deleteAll);
+    console.info('Database reset: all data deleted');
     return;
   }
 
-  if (args['reset']) {
-    if (!args.service) {
+  if (args.reset !== undefined) {
+    const service = args.service;
+    if (!service) {
       console.error('--reset requires --service=NAME');
       process.exitCode = 1;
       return;
     }
-    const pool = createPool();
-    try {
-      await ensureSchema(pool);
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        await client.query('SELECT pg_advisory_xact_lock(7_340_121)');
-        await deleteService(client, args.service);
-        await client.query('COMMIT');
-        console.error(`Service reset: ${args.service} deleted`);
-      } catch (err) {
-        await client.query('ROLLBACK');
-        throw err;
-      } finally {
-        client.release();
-      }
-    } finally {
-      await pool.end();
-    }
+    await runReset((client) => deleteService(client, service));
+    console.error(`Service reset: ${service} deleted`);
     return;
   }
 

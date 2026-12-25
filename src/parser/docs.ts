@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config.js';
 import { logError } from '../log.js';
+import { walkFiles } from './walk.js';
 import type { DocRecord, StoredDoc } from '../db/docs.js';
 
 const DOC_EXTENSIONS = config.docs.extensions;
@@ -39,23 +40,12 @@ export function getFolderMultiplier(relPath: string, absPath: string, folders = 
   return 1;
 }
 
+/** True for a path with a documentation extension (`docs.extensions`). */
+export const isDocFile = (rel: string): boolean => DOC_EXTENSIONS.includes(path.extname(rel).toLowerCase());
+
 /** Walk a directory and find all documentation files. */
 export async function crawlDocs(root: string, extraIgnoreDirs: string[] = []): Promise<string[]> {
-  const ignored = new Set([...config.ignore.dirs, ...extraIgnoreDirs]);
-  const files: string[] = [];
-
-  async function walk(dir: string): Promise<void> {
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        if (!ignored.has(entry.name)) await walk(path.join(dir, entry.name));
-      } else if (entry.isFile() && DOC_EXTENSIONS.includes(path.extname(entry.name).toLowerCase())) {
-        files.push(path.relative(root, path.join(dir, entry.name)).split(path.sep).join('/'));
-      }
-    }
-  }
-
-  await walk(root);
-  return files.sort();
+  return (await walkFiles(root, extraIgnoreDirs)).filter(isDocFile);
 }
 
 /** Extract document content for indexing. */
