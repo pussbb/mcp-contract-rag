@@ -1,4 +1,4 @@
-import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/server';
 import type pg from 'pg';
 import { config } from '../config.js';
 import { streamAllExports, streamEdges, streamTopExports, streamServiceExports, type Contract } from '../db/index.js';

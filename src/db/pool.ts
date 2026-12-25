@@ -6,7 +6,7 @@ import { databasePath } from '../paths.js';
 import { ensureEmbeddingSchema } from './embeddings.js';
 
 /** Bump when database/schema.sql changes; the file is idempotent and re-applied on mismatch. */
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 /** All tables live in `database.schema`; unqualified names resolve through search_path. */
 export function createPool(): pg.Pool {
@@ -15,6 +15,25 @@ export function createPool(): pg.Pool {
     max: config.database.poolSize,
     options: `-c search_path=${config.database.schema},public -c pg_trgm.word_similarity_threshold=${config.search.fuzzy.minSimilarity}`,
   });
+}
+
+/** Small pool for a database of the project itself (`databases` in the YAML). It connects on first use and gives up quickly. */
+export function createExternalPool(name: string, connectionString: string): pg.Pool {
+  const pool = new pg.Pool({ connectionString, max: 2, connectionTimeoutMillis: 5000, application_name: 'contract-rag' });
+  // Without a listener, a connection that drops while idle would end the process.
+  pool.on('error', (err) => logError(`database ${name}: idle connection lost`, err));
+  return pool;
+}
+
+/** Rejects when the database cannot be reached. */
+export async function ping(pool: pg.Pool): Promise<void> {
+  await pool.query('SELECT 1');
+}
+
+/** Drops a throwaway index schema with everything in it. The name is passed explicitly, never taken from the config. */
+export async function dropSchema(pool: pg.Pool, name: string): Promise<void> {
+  if (!/^[a-z_][a-z0-9_]*$/.test(name)) throw new Error(`not a plain schema name: ${name}`);
+  await pool.query(`DROP SCHEMA IF EXISTS "${name}" CASCADE`);
 }
 
 export async function ensureSchema(pool: pg.Pool): Promise<void> {

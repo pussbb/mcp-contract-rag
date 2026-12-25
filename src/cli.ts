@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import path from 'node:path';
 import { mcpAddCommand, installHooks, installSkill, distStatus, HOOKS } from './hooks/install.js';
 import { runHook } from './hooks/run.js';
@@ -11,9 +12,17 @@ if (import.meta.url.includes('/dist/') && distStatus() === 'stale') {
 
 const HELP = `contract-rag <command>
 
-  serve                          run the MCP server on stdio
+  init [dir] [--no-install] [--no-mcp] [--no-hooks] [--no-skill] [--shared] [--allow-tools]
+                                 set a project up: package, contract-rag.yaml, .mcp.json, hooks and skill
+  config [get <key> | set <key> <value> [--shared]]
+                                 show or change settings; set writes your own contract-rag.local.yaml unless --shared
+  db <up|down>                   start or stop the bundled PostgreSQL (Docker)
+  serve                          run the MCP server (stdio, or http with server.transport)
   index [--service=N] [--root=P] [--watch]
                                  sync the index now; --watch keeps it current until Ctrl-C
+  check [name...]                run the configured checks (tests, lint, ...) and store the results for check_results
+  plugins                        load the configured plugins and list their tools
+  new-plugin <file.mjs>          write an example plugin
   usage                          show recorded tool calls
   dead-code [--service=S] [--max-usage=N] [--limit=L]
                                  find potentially dead/unused exports
@@ -22,14 +31,36 @@ const HELP = `contract-rag <command>
                                  add the hooks to a project's Claude Code settings (--allow-tools: also allow the read-only MCP tools without prompts)
   uninstall-hooks [dir] [--shared]
   install-skill [dir]            add the contract-rag skill (.claude/skills/contract-rag) to a project
+  --version
 `;
 
 switch (command) {
+  case 'init':
+    (await import('./setup/init.js')).runInit(args);
+    break;
+  case 'config':
+    (await import('./setup/config-cli.js')).runConfigCli(args);
+    break;
+  case 'db':
+    (await import('./setup/db-cli.js')).runDbCli(args[0]);
+    break;
+  case '--version':
+    console.log((await import('./version.js')).version);
+    break;
   case 'serve':
     await import('./server/index.js');
     break;
   case 'index':
     await (await import('./parser/indexer.js')).runIndexCli(args);
+    break;
+  case 'check':
+    await (await import('./plugins/cli.js')).runCheckCli(args);
+    break;
+  case 'plugins':
+    await (await import('./plugins/cli.js')).listPluginsCli();
+    break;
+  case 'new-plugin':
+    (await import('./plugins/cli.js')).newPluginCli(args[0]);
     break;
   case 'usage':
     await import('./usage-cli.js');
@@ -49,7 +80,7 @@ switch (command) {
     if (!uninstall) {
       for (const h of HOOKS) console.log(`  ${h.event}${h.matcher ? ` (${h.matcher})` : ''} -> hook ${h.hook}`);
       if (distStatus() !== 'fresh') console.log(`\nNote: dist/ is ${distStatus()}, so hooks run through tsx (~0.5 s each). Run \`yarn build\` and re-run install-hooks to use the compiled build.`);
-      console.log(`\nRegister the MCP server for that project (once):\n  cd ${projectDir} && ${mcpAddCommand()}`);
+      console.log(`\nRegister the MCP server for that project (once):\n  cd ${projectDir} && ${mcpAddCommand(projectDir)}`);
     }
     break;
   }

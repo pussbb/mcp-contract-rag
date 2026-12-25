@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.3.0
+
+### Breaking
+
+- The HTTP transport is stateless. `server.maxSessions` and `server.sessionIdleMs` are gone (old config files still load, the keys are ignored) and `/health` no longer reports `activeSessions`.
+- `install-hooks --allow-tools` writes one rule per built-in tool instead of `mcp__contract-rag`, which would also allow plugin tools and `run_check`. **Projects set up earlier keep the broad rule until you re-run `install-hooks --allow-tools`**; do that before you configure checks, databases or plugins.
+- Schema version 13 (`codebase_check_runs`), applied automatically.
+- `contract-rag.yaml` is also found from a subdirectory, up to the root of the git repository. Before, a subdirectory without a config ran on the defaults.
+
+### Added
+
+- npm package with the `contract-rag` command. `npx mcp-contract-rag init` installs it in a project and writes the config, `.mcp.json`, hooks and skill, without absolute paths.
+- `contract-rag.local.yaml`: personal settings that override `contract-rag.yaml`, and `contract-rag config` to show and change settings.
+- `contract-rag db up|down` for the bundled PostgreSQL.
+
+- MCP 2026-07-28 through the TypeScript SDK v2. Older clients still work, over stdio and HTTP.
+- Checks: `run_check` and `check_results` tools and `contract-rag check`, for the project's own tests and lint.
+- Databases: `db_schema` and `db_query`, read-only access to the project's PostgreSQL databases.
+- Plugins: your own tools in a JavaScript module (`plugins:`, `contract-rag new-plugin`, `contract-rag plugins`). See `docs/plugins.md`.
+- Prompts `reuse-check`, `impact` and `unused-code`.
+- `match_internal_utilities` and `find_symbol` are loaded up front in Claude Code instead of behind the tool search.
+
+### Changed
+
+- A sync with nothing to do is about three times faster: one directory walk per service, and unchanged docs are no longer read.
+- Shorter server instructions and project skill. Re-run `install-skill`.
+
+### Fixed
+
+- A failing Python or C# extractor no longer replaces the exports of its files with nothing until each file is edited.
+- The C# extractor runs on machines that only have a newer .NET than the one it targets.
+- `find_file` with `query` and `prefix` applied the prefix after the row limit and could miss files.
+- `index --reset` and `--reset-all` now delete indexed docs too.
+- The stdio server shuts down cleanly when the client disconnects.
+- `yarn demo` works; its script was missing.
+- An empty section in the config (`search:`) means the defaults instead of an error.
+
 ## 0.2.0
 
 ### Breaking

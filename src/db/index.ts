@@ -1,6 +1,8 @@
 // All SQL lives in this folder. Callers import from here, never from `pg` queries elsewhere.
-export { createPool, ensureSchema } from './pool.js';
+export { createPool, createExternalPool, ensureSchema, ping, dropSchema } from './pool.js';
 export { searchExports, streamTopExports, streamSymbols, streamSymbolsLoose, streamFileExports, streamServiceExports, getImporters, getTopImporters, getFieldUsage, type FieldUsageRow, findFieldOwners, type FieldOwnerRow, getFieldReaders, listServices, listServiceSummaries, type ServiceSummary, listFiles, findFiles, type IndexedFile, getDependencies, searchByType, streamAllExports, streamEdges, type DependencyEdge, tokenize, type Contract, findDeadCode, type DeadCodeRow, withCopies, type ExportCopy } from './search.js';
+export { readOnlyQuery, describeTables, isReadStatement, type ReadOnlyResult, type ReadOnlyLimits } from './readonly.js';
+export { recordCheckResult, latestCheckResults, type CheckResult, type CheckStatus, type StoredCheckResult } from './checks.js';
 export { recordToolUsage, usageSummary, type ToolUsage, type UsageSummaryRow } from './usage.js';
 export { streamRows } from './stream.js';
 export * from './sync.js';

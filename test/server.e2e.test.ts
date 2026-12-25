@@ -4,9 +4,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Client } from '@modelcontextprotocol/client';
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import pg from 'pg';
+import { BUILTIN_TOOLS } from '../src/server/tool-names.js';
 
 // End-to-end: index the fixtures into a throwaway PostgreSQL schema, then call the real MCP server.
 // Skipped when PostgreSQL is not reachable.
@@ -95,7 +96,7 @@ test('match_internal_utilities finds a contract and reports triage mode', opts, 
 
 test('every tool is declared read-only and has a title', opts, async () => {
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 12);
+  assert.deepEqual(tools.map((t) => t.name).sort(), [...BUILTIN_TOOLS].sort()); // the list install-hooks allows
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
     assert.equal(t.annotations?.openWorldHint, false, t.name);
@@ -331,7 +332,7 @@ test('resource: all exports pages with offset and limit', opts, async () => {
 test('PreToolUse nudge points Grep/Glob at the index only for indexed names', opts, async () => {
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
   const run = (tool_name: string, pattern: string) =>
-    execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'nudge'], { cwd: repo, env, input: JSON.stringify({ tool_name, tool_input: { pattern } }) }).toString();
+    execFileSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'nudge'], { cwd: repo, env, input: JSON.stringify({ tool_name, tool_input: { pattern } }) }).toString();
   const sym = JSON.parse(run('Grep', 'MoneyFormatter'));
   assert.equal(sym.hookSpecificOutput.hookEventName, 'PreToolUse');
   assert.match(sym.hookSpecificOutput.additionalContext, /MoneyFormatter \[class\] cs-fixture:Helpers\/MoneyFormatter\.cs/);
@@ -347,7 +348,7 @@ test('a shown nudge is counted as hook:nudge in the usage table', opts, async ()
 
 test('SessionStart hook summarizes the indexed services', opts, async () => {
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
-  const out = JSON.parse(execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'session'], { cwd: repo, env, input: '{}' }).toString());
+  const out = JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'session'], { cwd: repo, env, input: '{}' }).toString());
   assert.equal(out.hookSpecificOutput.hookEventName, 'SessionStart');
   assert.match(out.hookSpecificOutput.additionalContext, /- cs-fixture: \d+ files, \d+ exports/);
   assert.equal(out.systemMessage, undefined);
@@ -356,13 +357,13 @@ test('SessionStart hook summarizes the indexed services', opts, async () => {
   const project = mkdtempSync(path.join(tmpdir(), 'crag-skill-'));
   mkdirSync(path.join(project, '.claude', 'skills', 'contract-rag'), { recursive: true });
   writeFileSync(path.join(project, '.claude', 'skills', 'contract-rag', 'SKILL.md'), 'old skill');
-  const stale = JSON.parse(execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'session'], { cwd: repo, env, input: JSON.stringify({ cwd: project }) }).toString());
+  const stale = JSON.parse(execFileSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'session'], { cwd: repo, env, input: JSON.stringify({ cwd: project }) }).toString());
   assert.match(stale.systemMessage, /outdated/);
 });
 
 test('PostToolUse hook records contract-rag calls only', opts, async () => {
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
-  const run = (event: object) => execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'usage'], { cwd: repo, env, input: JSON.stringify(event) });
+  const run = (event: object) => execFileSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'usage'], { cwd: repo, env, input: JSON.stringify(event) });
   run({ tool_name: 'mcp__contract-rag__find_symbol', tool_input: { name: 'x' }, tool_response: { content: 'abc' }, session_id: 's1' });
   run({ tool_name: 'Bash', tool_input: {}, tool_response: {} });
   run({ tool_name: 'mcp__contract-rag__find_symbol' });
@@ -376,7 +377,7 @@ test('PostToolUse hook records contract-rag calls only', opts, async () => {
 test('UserPromptSubmit hook injects matching contracts and stays silent otherwise', opts, async () => {
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
   const run = (prompt: string) =>
-    execFileSync('yarn', ['--silent', 'contract-rag', 'hook', 'context'], { cwd: repo, env, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt }) }).toString();
+    execFileSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'hook', 'context'], { cwd: repo, env, input: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt }) }).toString();
 
   const out = JSON.parse(run('please change how the money formatter handles locale'));
   assert.equal(out.hookSpecificOutput.hookEventName, 'UserPromptSubmit');

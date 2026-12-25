@@ -3,12 +3,22 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
 
-/** Name of the YAML config file looked up in the working directory. */
+/** Name of the YAML config file, looked up in the working directory and its parents. */
 export const CONFIG_FILE = 'contract-rag.yaml';
 
 const bool = z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean());
 const int = z.preprocess((v) => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v), z.number().int());
 const identifier = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'must be a plain PostgreSQL identifier');
+
+/** Failure lines of common tools: node:test, TAP, Jest/Vitest, pytest, Go, tsc, dotnet, compilers. */
+export const DEFAULT_FAILURE_PATTERN = String.raw`^\s*(✖|✗|✕|×|not ok\b|FAIL(ED)?\b|--- FAIL|E\s{3})|\berror( [A-Z]+\d+)?\s*:|\b[A-Z]\w*Error\b`;
+const isRegExp = (source: string): boolean => {
+  try {
+    return Boolean(new RegExp(source));
+  } catch {
+    return false;
+  }
+};
 
 const extensions = (defaults: string[]) => z.array(z.string()).default(defaults);
 
@@ -22,10 +32,6 @@ const schema = z.object({
     port: int.default(3000),
     /** Interface the HTTP transport listens on. Loopback by default: the endpoint has no authentication. */
     host: z.string().default('127.0.0.1'),
-    /** Most HTTP sessions open at once; a new `initialize` beyond this gets 503. */
-    maxSessions: int.default(32),
-    /** An HTTP session with no request for this long is closed (0 disables). */
-    sessionIdleMs: z.number().int().min(0).default(30 * 60_000),
   }).prefault({}),
   database: z.object({
     url: z.string().default('postgres://postgres:postgres@localhost:45432/contract_rag'),
@@ -242,6 +248,47 @@ const schema = z.object({
     /** Index FastAPI endpoints (routes, parameters, request/response models) from Python source, for `find_endpoint`. */
     enabled: bool.default(true),
   }).prefault({}),
+  /** Commands the agent may run by name (tests, lint, build) through `run_check`; results are stored for `check_results`. */
+  checks: z.object({
+    commands: z.array(z.object({
+      name: z.string().regex(/^[A-Za-z0-9][\w.:-]*$/, 'use letters, digits, `_`, `-`, `.` and `:`'),
+      /** A string runs through the shell; an array runs the program directly. */
+      command: z.union([z.string().min(1), z.array(z.string()).min(1)]),
+      /** Shown to the agent. */
+      description: z.string().optional(),
+      /** Relative to the config file. */
+      cwd: z.string().default('.'),
+      timeoutMs: int.default(600_000),
+      /** Regular expression for output lines reported as failures. */
+      failurePattern: z.string().default(DEFAULT_FAILURE_PATTERN).refine(isRegExp, 'must be a valid regular expression'),
+    })).default([]).refine((cs) => new Set(cs.map((c) => c.name)).size === cs.length, 'check names must be unique'),
+    /** Characters kept from the end of the output. */
+    outputChars: int.default(4000),
+    /** `run_check` answers `running` after this long; below the 60 s request timeout many MCP clients use. */
+    waitMs: int.default(50_000),
+  }).prefault({}),
+  /** The project's own PostgreSQL databases, read-only, through `db_schema` and `db_query`. */
+  databases: z.array(z.object({
+    name: z.string().min(1),
+    url: z.string().min(1),
+    /** Let the agent write its own SELECT statements. Off: only the saved `queries`. */
+    allowSql: bool.default(false),
+    maxRows: int.default(100),
+    timeoutMs: int.default(10_000),
+    queries: z.array(z.object({
+      name: z.string().min(1),
+      description: z.string().optional(),
+      sql: z.string().min(1),
+      /** Names of $1, $2, ... in order. */
+      params: z.array(z.string()).default([]),
+    })).default([]),
+  })).default([]).refine((ds) => new Set(ds.map((d) => d.name)).size === ds.length, 'database names must be unique'),
+  /** Modules with your own tools, paths relative to the config file. They run inside the server: list only code you trust. */
+  plugins: z.array(z.object({
+    path: z.string().min(1),
+    /** Passed to the plugin as `options`. */
+    options: z.record(z.string(), z.unknown()).default({}),
+  })).default([]),
   services: z.array(z.object({
     name: z.string().min(1),
     /** Relative to the config file. */
@@ -282,12 +329,45 @@ function interpolate(value: unknown): unknown {
   return value;
 }
 
-export function loadConfig(file = path.resolve(process.env.CONTRACT_RAG_CONFIG ?? CONFIG_FILE)) {
-  const exists = existsSync(file);
-  const raw = exists ? (parse(readFileSync(file, 'utf8')) ?? {}) : {};
+/** The personal, untracked overrides next to a config file: `contract-rag.yaml` -> `contract-rag.local.yaml`. */
+export const localConfigFile = (file: string): string => file.replace(/(\.ya?ml)?$/, (ext) => `.local${ext || '.yaml'}`);
+
+/** Nearest config file from `dir` up to the root of its git repository (or of the file system), or null. */
+export function findConfigFile(dir: string): string | null {
+  for (let current = path.resolve(dir); ; current = path.dirname(current)) {
+    const file = path.join(current, CONFIG_FILE);
+    if (existsSync(file) || existsSync(localConfigFile(file))) return file;
+    if (existsSync(path.join(current, '.git')) || current === path.dirname(current)) return null;
+  }
+}
+
+/** `CONTRACT_RAG_CONFIG`, else the nearest file from the working directory, else from the project Claude Code has open. */
+function defaultConfigFile(): string {
+  if (process.env.CONTRACT_RAG_CONFIG) return path.resolve(process.env.CONTRACT_RAG_CONFIG);
+  const project = process.env.CLAUDE_PROJECT_DIR;
+  return findConfigFile(process.cwd()) ?? (project ? findConfigFile(project) : null) ?? path.resolve(CONFIG_FILE);
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Maps merge key by key; lists and plain values from `over` replace the ones in `base`. */
+function merge(base: unknown, over: unknown): unknown {
+  if (!isMap(base) || !isMap(over)) return over;
+  return Object.fromEntries([...new Set([...Object.keys(base), ...Object.keys(over)])].map((k) => [k, k in over ? merge(base[k], over[k]) : base[k]]));
+}
+
+export function loadConfig(file = defaultConfigFile()) {
+  // A section without keys (`search:`, or everything under it commented out) parses as null; it means the defaults.
+  const read = (f: string): unknown => {
+    const doc: unknown = existsSync(f) ? (parse(readFileSync(f, 'utf8')) ?? {}) : {};
+    return isMap(doc) ? Object.fromEntries(Object.entries(doc).filter(([, v]) => v !== null)) : doc;
+  };
+  const local = localConfigFile(file);
+  const exists = existsSync(file) || existsSync(local);
+  const raw = merge(read(file), read(local));
   const parsed = schema.safeParse(interpolate(raw));
   if (!parsed.success) {
-    throw new Error(`Invalid ${exists ? file : 'default config'}:\n${z.prettifyError(parsed.error)}`);
+    throw new Error(`Invalid ${exists ? [file, local].filter((f) => existsSync(f)).join(' + ') : 'default config'}:\n${z.prettifyError(parsed.error)}`);
   }
   const cfg = parsed.data;
   const baseDir = exists ? path.dirname(file) : process.cwd();
@@ -297,6 +377,8 @@ export function loadConfig(file = path.resolve(process.env.CONTRACT_RAG_CONFIG ?
   return {
     ...cfg,
     file: exists ? file : null,
+    baseDir,
+    checks: { ...cfg.checks, commands: cfg.checks.commands.map((c) => ({ ...c, cwd: path.resolve(baseDir, c.cwd) })) },
     services,
     ignoreFiles: cfg.ignore.files.map((p) => new RegExp(p)),
   };

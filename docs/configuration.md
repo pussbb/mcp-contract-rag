@@ -1,6 +1,6 @@
 # Configuration
 
-Everything configurable lives in one YAML file, `contract-rag.yaml`, read from the working directory (override the path with `CONTRACT_RAG_CONFIG`). Every key is optional; defaults are in `src/config.ts` (a zod schema, so a bad value fails at startup with a readable message). The file in the repo root is a complete, commented example.
+Everything configurable lives in `contract-rag.yaml`. contract-rag uses the nearest one from the working directory up to the root of the git repository, and otherwise looks from the project Claude Code has open. `CONTRACT_RAG_CONFIG` names a file directly. Every key is optional; defaults are in `src/config.ts` (a zod schema, so a bad value fails at startup with a readable message). The file in the repo root is a complete, commented example.
 
 String values may use `${ENV_VAR}` or `${ENV_VAR:-default}`, so secrets and per-machine values stay out of the file:
 
@@ -8,6 +8,14 @@ String values may use `${ENV_VAR}` or `${ENV_VAR:-default}`, so secrets and per-
 database:
   url: ${DATABASE_URL:-postgres://postgres:postgres@localhost:45432/contract_rag}
 ```
+
+## Personal settings
+
+`contract-rag.local.yaml` next to the config file overrides it for one person or machine: the database URL, a local model, an API key. Maps merge key by key; a list (such as `services`) replaces the whole list. Keep it out of git; `init` and `config set` add it to `.gitignore`.
+
+- `contract-rag config` prints the settings in effect and the files they come from, with passwords and keys hidden.
+- `contract-rag config get <key>` prints one setting.
+- `contract-rag config set <key> <value>` writes to the local file, or to `contract-rag.yaml` with `--shared`. The value is YAML. A value that makes the config invalid is not saved.
 
 ## Keys
 
@@ -17,8 +25,6 @@ database:
 | `server.transport` | `stdio` | Transport: `stdio` (default) or `http` |
 | `server.port` | `3000` | Port for HTTP transport (only used when transport is `http`) |
 | `server.host` | `127.0.0.1` | Interface for HTTP transport. The endpoint has no authentication: keep it on loopback unless a trusted proxy adds auth |
-| `server.maxSessions` | `32` | Most HTTP sessions open at once; a new session beyond this is refused with 503 until one closes |
-| `server.sessionIdleMs` | `1800000` | An HTTP session with no request for this long (ms) is closed; `0` disables |
 | `database.url` | local docker Postgres | connection string |
 | `database.schema` | `contract_rag` | PostgreSQL schema holding all tables. Created on first use; must be a plain identifier. Use a different schema per environment or project to share one database |
 | `database.poolSize` | `4` | pg pool size |
@@ -79,10 +85,14 @@ triage:
 | `graphql.exclude` | `(^\|/)(__generated__\|generated\|gql-generated)/\|\.generated\.` | Case-insensitive regex of paths skipped (generated code repeats every operation) |
 | `graphql.maxFileBytes` | `5000000` | larger schema files are skipped |
 | `api.enabled` | `true` | Index FastAPI endpoints from Python source for `find_endpoint` |
+| `checks.commands[]` | `[]` | commands agents may run by name: `name`, `command` (string: shell, array: direct), optional `description`, `cwd`, `timeoutMs` (600000), `failurePattern`. See [`plugins.md`](./plugins.md) |
+| `checks.outputChars` / `waitMs` | `4000` / `50000` | output kept per run / how long `run_check` waits before it answers `running` |
+| `databases[]` | `[]` | your own PostgreSQL databases, read-only: `name`, `url`, `queries[]` (`name`, `sql`, `params`, `description`), `allowSql` (`false`), `maxRows` (100), `timeoutMs` (10000). See [`plugins.md`](./plugins.md) |
+| `plugins[]` | `[]` | modules with your own tools: `path`, `options`. They run inside the server. See [`plugins.md`](./plugins.md) |
 | `services[]` | one service named after the working directory | `name`, `root` (relative to the YAML file), optional `ignoreDirs`, optional `docsDirs` (extra doc folders relative to the YAML file, e.g. a `docs/` next to `root`; their docs are stored as `../docs/x.md`, relative to `root`). `graphqlDirs` (extra folders, relative to the YAML file, whose `.graphql` / `.gql` files belong to the service, e.g. `backend/` holding the schema next to `root`; stored as `../backend/schema.graphql`; watched too). Docs are only crawled under `root` and `docsDirs` (and `--watch` watches both); `docs.folders[].path` only sets a relevance multiplier and may match the stored path (`../docs/x.md`) or the absolute path |
 
 ## What stays outside YAML
 
 - **DDL**: `database/schema.sql` is plain SQL and unqualified; the YAML `database.schema` decides which PostgreSQL schema it lands in (through the connection's `search_path`). `codebase_meta` stores a schema version, and the file, which is idempotent, is re-applied when the version in code is newer.
 - **MCP registration**: `../_.mcp.json` (how Claude Code launches the server) and `.claude/settings.json` (the hooks) are Claude Code files with their own formats.
-- **Which tools exist**: tool and resource names are part of the server code.
+- **Built-in tools**: their names and descriptions are part of the server code; add your own with `plugins`.

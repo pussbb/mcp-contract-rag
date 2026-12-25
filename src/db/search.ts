@@ -417,13 +417,17 @@ export async function listFiles(pool: pg.Pool, service: string, prefix: string, 
   return rows;
 }
 
-/** Indexed files whose path contains `query` (case-insensitive), shortest path first. */
-export async function findFiles(pool: pg.Pool, query: string, limit: number, service?: string): Promise<IndexedFile[]> {
+/** Indexed files whose path contains `query` (case-insensitive) and starts with `prefix`, shortest path first. */
+export async function findFiles(pool: pg.Pool, query: string, limit: number, service?: string, prefix?: string): Promise<IndexedFile[]> {
   const params: (string | number)[] = [`%${escapeLikePattern(query)}%`];
   let where = 'WHERE f.file_path ILIKE $1';
   if (service) {
     params.push(service);
     where += ` AND f.service_name = $${params.length}`;
+  }
+  if (prefix) {
+    params.push(`${escapeLikePattern(prefix)}%`);
+    where += ` AND f.file_path LIKE $${params.length}`;
   }
   params.push(limit);
   const { rows } = await pool.query(

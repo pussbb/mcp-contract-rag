@@ -11,3 +11,4 @@ src/parser/dotnet/Extractor/out/
 
 # Local configuration (use demo configs as templates)
 contract-rag.yaml
+contract-rag.local.yaml

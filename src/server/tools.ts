@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import type pg from 'pg';
 import { z } from 'zod';
 import { config } from '../config.js';
@@ -17,6 +17,9 @@ type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean
 
 /** Every tool only reads the local index: lets clients skip approval prompts and retries. */
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+
+/** Claude Code defers MCP tools behind a tool search; the two most used ones are loaded up front instead. */
+const ALWAYS_LOAD = { 'anthropic/alwaysLoad': true };
 
 /** Importers shown inline on each find_symbol result; get_imports lists them all. */
 const INLINE_IMPORTERS = 5;
@@ -64,14 +67,15 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
     'match_internal_utilities',
     {
       title: 'Find reusable code by need',
+      _meta: ALWAYS_LOAD,
       annotations: READ_ONLY,
       description:
         'Use FIRST, before writing new code or grepping for a helper: find existing functions, hooks, components and types by what they do (plain words, e.g. "currency conversion"). Searches names, JSDoc descriptions and signatures; returns signatures only. With `type` it filters by entity kind instead (query then optional).',
-      inputSchema: {
+      inputSchema: z.object({
         query: text().min(2).optional().describe('What you need, e.g. "currency conversion". Required unless `type` is set'),
         type: text().optional().describe('Only this kind: function, component, hook, interface, type, enum, class, abstract_class, const'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
-      },
+      }),
     },
     async ({ query, type, service }) => {
       if (!query && !type) return { content: [{ type: 'text', text: 'Pass `query`, `type`, or both.' }], isError: true };
@@ -92,13 +96,14 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
     'find_symbol',
     {
       title: 'Find a symbol by name',
+      _meta: ALWAYS_LOAD,
       annotations: READ_ONLY,
       description:
         'Use INSTEAD of grep/rg to find where a function, component or type is defined and who imports it. Exact name in, signature, file, `usedBy` (importer-file count) and the first few `importers`. If the name is a property callers read off an export (e.g. a hook\'s return field), `fieldOwners` lists the exports exposing it.',
-      inputSchema: {
+      inputSchema: z.object({
         name: text().describe('Exact symbol name to find'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
-      },
+      }),
     },
     async ({ name, service }) => {
       const bad = await unknownServiceError(pool, service);
@@ -132,10 +137,10 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'List exports of a file',
       annotations: READ_ONLY,
       description: 'Use INSTEAD of opening a file just to see its API: lists every exported contract (name, kind, signature, JSDoc description) of one file. Needs both `service` and `path`.',
-      inputSchema: {
+      inputSchema: z.object({
         service: text().describe(`Required. Indexed service: ${SERVICE_HINT}`),
         path: text().describe(`File ${PATH_HINT}`),
-      },
+      }),
     },
     async ({ service, path }) => {
       const bad = await unknownServiceError(pool, service);
@@ -157,11 +162,11 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description:
         'Use INSTEAD of grepping for import statements: the file-level import graph of one file. `importers` (default) = files that import it, i.e. who depends on it; `dependencies` = files it imports. Does not narrow to a single export; for which fields callers read use get_field_usage. The index can trail the repo until the next sync.',
-      inputSchema: {
+      inputSchema: z.object({
         service: text().describe(`Required. Indexed service: ${SERVICE_HINT}`),
         path: text().describe(`File ${PATH_HINT}; take it from find_symbol, find_file or list_file_exports`),
         direction: z.enum(['importers', 'dependencies']).default('importers').describe('importers: who imports this file. dependencies: what this file imports'),
-      },
+      }),
     },
     async ({ service, path, direction = 'importers' }) => {
       const bad = await unknownServiceError(pool, service);
@@ -180,7 +185,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'List indexed services',
       annotations: READ_ONLY,
       description: 'List the indexed services with file and export counts, to learn the valid `service` names.',
-      inputSchema: {},
+      inputSchema: z.object({}),
     },
     async () => reply(await listServiceSummaries(pool)),
   );
@@ -192,18 +197,18 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description:
         'Use INSTEAD of Glob/find/ls to locate an indexed file or list a folder. `query`: case-insensitive part of a file name or path (e.g. "useAuth"). `prefix`: list a folder (e.g. "hooks/"; needs `service`). Returns service, path and export count. Only indexed files appear.',
-      inputSchema: {
+      inputSchema: z.object({
         query: text().min(2).optional().describe('Part of the file name or path'),
         prefix: text().optional().describe(`Only files whose ${PATH_HINT} starts with this, e.g. "hooks/". With no query, lists the folder`),
         service: text().optional().describe(`Limit to one indexed service (required without \`query\`): ${SERVICE_HINT}`),
-      },
+      }),
     },
     async ({ query, prefix, service }) => {
       if (!query && !service) return { content: [{ type: 'text', text: 'Pass `query`, or `service` (with an optional `prefix`) to browse.' }], isError: true };
       const bad = await unknownServiceError(pool, service);
       if (bad) return bad;
       const files = query
-        ? (await findFiles(pool, query, config.search.maxRows, service)).filter((f) => !prefix || f.path.startsWith(prefix))
+        ? await findFiles(pool, query, config.search.maxRows, service, prefix)
         : await listFiles(pool, service!, prefix ?? '', config.search.maxRows);
       return reply(capped(files, config.search.maxRows));
     },
@@ -216,12 +221,12 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description:
         'Use INSTEAD of grepping for a property name: ranks the fields that callers read off one export, e.g. which of `user` / `isViewer` are destructured from `useAuth()`. Counts `const { a } = fn()`, `const x = fn(); x.a` and the same on imported values, per read; objects passed on whole are not counted. `path` must be the file that defines the export (barrel re-exports are not followed): get it from find_symbol.',
-      inputSchema: {
+      inputSchema: z.object({
         service: text().describe(`Required. Indexed service: ${SERVICE_HINT}`),
         path: text().describe(`File that exports the entity, ${PATH_HINT}`),
         entity: text().describe('Exported name, e.g. "useAuth"'),
         field: text().optional().describe('Optional field name; when set, lists the files that read that field instead of ranking all fields'),
-      },
+      }),
     },
     async ({ service, path, entity, field }) => {
       const bad = await unknownServiceError(pool, service);
@@ -237,11 +242,11 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'Find unused exports',
       annotations: READ_ONLY,
       description: 'Exports with zero or low usage, least used first. Usage is file-level (importer files), so an export in an imported file can look used even if nobody calls it.',
-      inputSchema: {
+      inputSchema: z.object({
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
         maxUsage: z.number().default(0).describe('Maximum usage count to include (0 = unused; 1-3 for low usage)'),
         limit: z.number().default(30).describe('Maximum number of results to return'),
-      },
+      }),
     },
     async ({ service, maxUsage = 0, limit = 30 }) => {
       const bad = await unknownServiceError(pool, service);
@@ -257,10 +262,10 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description:
         'Use FIRST, instead of grep/ls/cat over docs/ or *.md files, for "what do the docs say about X" and "which documents mention X". Searches all indexed documentation (Markdown, reStructuredText, txt), including doc folders outside the code root, ranks by relevance and handles word forms (deploy/deployment). Words need not sit on one line. Returns the best few documents with the matching passage and their path (relative to the service root, e.g. `../docs/architecture.md`); Read that path only if the snippet is not enough. Grep only for an exact string or a line number.',
-      inputSchema: {
+      inputSchema: z.object({
         query: text().min(2).describe('Search query for documentation'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
-      },
+      }),
     },
     async ({ query, service }) => {
       const bad = await unknownServiceError(pool, service);
@@ -276,10 +281,10 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description:
         'Use INSTEAD of grepping locale/i18n JSON files or the source for a translation key or a visible text. `query` is a key (`impersonation.banner`, or part of one) or a piece of the text a user sees ("Back to my account"), case-insensitive. Returns each matching key with its text in every language, `missingIn` (languages without it), the locale `files` that define it, and `usedIn` (source file + line of `t(\'key\')` / `i18nKey` calls; `dynamic` = a template-literal prefix). `unresolved` lists keys used in code that no locale file defines.',
-      inputSchema: {
+      inputSchema: z.object({
         query: text().min(2).describe('Translation key (or part of it) or visible text, e.g. "impersonation.banner" or "Back to my account"'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
-      },
+      }),
     },
     async ({ query, service }) => {
       const bad = await unknownServiceError(pool, service);
@@ -297,10 +302,10 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description:
         'Use INSTEAD of grepping .graphql schemas and gql`...` / graphql(`...`) operations for a GraphQL name: a field (`resultingMarketId`), `Type.field`, a type, an enum value or an operation variable, case-insensitive. Returns `definitions` (schema type + declared type, file, line), `fields` when the name is a type, and `usedIn`: every operation or fragment that selects the field or declares the variable, with file, line, operation name and the field path (`proposals.items`). Generated code is not indexed.',
-      inputSchema: {
+      inputSchema: z.object({
         name: text().min(2).describe('GraphQL name, e.g. "resultingMarketId", "Market.title", "SubmissionStatus" or "limit"'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
-      },
+      }),
     },
     async ({ name, service }) => {
       const bad = await unknownServiceError(pool, service);
@@ -318,10 +323,10 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       annotations: READ_ONLY,
       description:
         'Use INSTEAD of grepping route decorators or /openapi.json for a FastAPI endpoint. `query` is a route or part of it (`/v3/admin/customers`, `customers/{id}`, optionally with a method: `POST /v3/admin/customers`), a handler name, text from its summary/description/tag, a parameter name (`authtoken`) or a request-model field. Returns method, full path (router prefixes resolved across files), summary, description, tags, deprecated, handler file:line, parameters (query/path/header/body, with descriptions), `dependencies` (auth), and the request and response models with their fields. Handlers that read parameters by hand show them in `extra`.',
-      inputSchema: {
+      inputSchema: z.object({
         query: text().min(2).describe('Route, handler name, text or parameter name, e.g. "/v3/admin/customers", "POST /v2/login", "authtoken"'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
-      },
+      }),
     },
     async ({ query, service }) => {
       const bad = await unknownServiceError(pool, service);

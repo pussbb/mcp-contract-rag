@@ -264,3 +264,17 @@ CREATE INDEX IF NOT EXISTS idx_api_endpoints_route ON codebase_api_endpoints (se
 CREATE INDEX IF NOT EXISTS idx_api_endpoints_route_trgm ON codebase_api_endpoints USING gin (route gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_api_endpoints_handler ON codebase_api_endpoints (service_name, lower(handler));
 CREATE INDEX IF NOT EXISTS idx_api_models_name ON codebase_api_models (service_name, name);
+
+-- Runs of the commands in `checks:` (tests, lint, ...), newest 20 per check, for the run_check / check_results tools.
+CREATE TABLE IF NOT EXISTS codebase_check_runs (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    check_name  TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    exit_code   INT,
+    started_at  TIMESTAMPTZ NOT NULL,
+    duration_ms INT NOT NULL,
+    failures    TEXT[] NOT NULL DEFAULT '{}',
+    output      TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_check_runs_latest ON codebase_check_runs (check_name, started_at DESC, id DESC);

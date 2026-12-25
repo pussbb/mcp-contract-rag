@@ -104,3 +104,12 @@ services:
   - name: dotnet-service
     root: ./services/dotnet-api
     ignoreDirs: [bin, obj]
+
+# Optional: tools beyond the index, see docs/plugins.md
+# checks:                     # commands agents may run by name; results are stored
+#   commands:
+#     - { name: test, command: yarn test, description: unit tests }
+# databases:                  # read-only access to your own PostgreSQL databases
+#   - { name: app, url: "${APP_DATABASE_URL}", allowSql: false }
+# plugins:                    # your own tools: contract-rag new-plugin ./rag-plugins/mine.mjs
+#   - { path: ./rag-plugins/mine.mjs, options: {} }
