@@ -40,6 +40,9 @@ All design documentation is in `docs/`:
 - [`docs/architecture.md`](docs/architecture.md): working design (storage, pipelines A/B/C, open points).
 - [`docs/hooks.md`](docs/hooks.md): how contract-rag plugs into Claude Code hooks of the projects that use it.
 - [`docs/plugins.md`](docs/plugins.md): checks, read-only databases and user plugins.
+- [`docs/models.md`](docs/models.md): providers for `triage`, `llm` and `embeddings`.
+- [`docs/enrich.md`](docs/enrich.md): generated descriptions for undocumented exports.
+- [`docs/upgrading.md`](docs/upgrading.md): what changes for existing setups; extend it with each release.
 - [`docs/configuration.md`](docs/configuration.md): every `contract-rag.yaml` key. Prefer adding a YAML key over a new env var or constant.
 - [`docs/polyglot-spec.md`](docs/polyglot-spec.md): multi-service, Python and .NET design, mapping to the code, deviations from the source spec, and what is not built yet.
 - [`docs/evaluation.md`](docs/evaluation.md): tool-selection eval (`evals/contract-rag.xml`) with the mcp-builder harness.
