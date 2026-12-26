@@ -21,6 +21,9 @@ export const PROVIDER_DEFAULTS = {
   anthropic: { url: 'https://api.anthropic.com', model: 'claude-haiku-5-5', keyEnv: 'ANTHROPIC_API_KEY' },
 } as const;
 
+/** Used when no temperature is configured. Current Claude models reject any value but their default, so none is sent. */
+export const DEFAULT_TEMPERATURE = { openai: 0, anthropic: null } as const;
+
 const ANTHROPIC_VERSION = '2023-06-01';
 
 /** `provider model at url`, for log lines (never the key). */
