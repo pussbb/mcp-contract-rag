@@ -53,10 +53,18 @@ databases:
 ## Your own plugin
 
 ```
-contract-rag new-plugin ./rag-plugins/mine.mjs
+contract-rag new-plugin ./rag-plugins/mine.mjs [example|summarize-errors|unused-code]
 ```
 
-writes a working example ([`templates/plugin/example.mjs`](../templates/plugin/example.mjs)). Register it:
+writes a plugin from [`templates/plugin/`](../templates/plugin) and adds it to `plugins` in `contract-rag.yaml`. After a restart of the MCP server its tools are listed next to the built-in ones, and its `instructions` line is part of the server instructions, so agents know about it without further setup.
+
+| Template | Tools |
+|---|---|
+| `example` | `largest_modules`: a query on the index |
+| `summarize-errors` | `summarize_errors`: errors from a log file or a database, grouped by cause with `llm()`. Needs `options` |
+| `unused-code` | `unused_code`, `unused_code_report`: unused exports, with history in its own tables |
+
+The entry in the YAML file:
 
 ```yaml
 plugins:
@@ -83,13 +91,84 @@ export default ({ z, query, options, services, baseDir, log }) => ({
 |---|---|
 | `z` | the server's zod, for `inputSchema`; the plugin needs no dependencies |
 | `query(sql, params)` | reads the contract-rag index (tables in `database/schema.sql`): one read-only statement, at most 1000 rows, 10 s |
+| `queryDatabase(name, sql, params)` | the same for one of your `databases`. `allowSql` does not apply: it limits the agent, not your code |
+| `llm({ system, input, schema, signal })` | asks a model, see below |
+| `store.query(sql, params)` | reads and writes the plugin's own tables, see below |
 | `services`, `baseDir`, `options` | indexed services with absolute roots, the folder of the YAML file, your settings |
 | `log(message)` | writes to stderr. Never use `console.log`: stdout carries the protocol |
 | `readOnly` | set it only when the tool changes nothing; clients may then run it without asking |
 | `needsIndex` | sync the index before each call |
+| `migrations` (on the plugin) | SQL that creates the plugin's own tables |
 | `instructions`, `close()` (on the plugin) | an extra line for the server instructions; cleanup at shutdown |
 
 The types are in [`src/plugins/types.ts`](../src/plugins/types.ts). Tool names are snake_case and must not clash with another tool. A plugin that fails to load is logged and skipped; the server still starts.
+
+### `llm()`: let a model process data
+
+```js
+const { groups } = await llm({
+  system: 'Group these errors by root cause.',
+  input: rows,                       // text or any JSON value
+  schema: z.object({ groups: z.array(z.object({ cause: z.string(), ids: z.array(z.number()) })) }),
+  signal,                            // from run(args, { signal })
+});
+```
+
+Use it where a model reads a lot and returns a little: condensing logs, labelling many items. For a judgement on code, let the agent decide; it is the stronger model.
+
+- The model comes from the `llm` section and falls back to `triage` ([`configuration.md`](./configuration.md)). **With a hosted provider, `input` leaves your machine.**
+- The answer is checked against `schema`. A model that is down, too slow, cut off or off-schema makes `llm()` throw. Catch it and return the raw data, as `summarize-errors` does.
+- Input over `llm.maxInputChars` is an error. Select or shorten the data first.
+- Let the model return ids, and count and look up in code: small models miscount and rewrite text.
+- In `schema`, prefer `.nullable()` to `.optional()`, and an array of `{ key, value }` to `z.record()`: hosted providers reject or drop the others.
+
+### `migrations` and `store`: keep data
+
+```js
+export default ({ z, store }) => ({
+  name: 'notes',
+  migrations: [
+    'CREATE TABLE notes (id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, body TEXT NOT NULL)',
+    'ALTER TABLE notes ADD COLUMN created_at TIMESTAMPTZ NOT NULL DEFAULT now()',
+  ],
+  tools: [{
+    name: 'add_note', description: '...', inputSchema: z.object({ body: z.string() }),
+    run: ({ body }) => store.query('INSERT INTO notes (body) VALUES ($1) RETURNING id', [body]),
+  }],
+});
+```
+
+- The tables live in the contract-rag database, in a schema per plugin: `<database.schema>_plugin_<name>`. Unqualified names cannot reach the index tables; read those with `query`. Your own `databases` stay read-only.
+- Migrations run before the first `store.query`, each once and in order, in one transaction: if one fails, none is applied. `plugin_migrations` records them.
+- Append new migrations. Editing or removing one that was applied is an error.
+- Each `store.query` is its own transaction. To change several tables at once, use one statement with `WITH`, as `unused-code` does.
+- To remove the data of a plugin: `DROP SCHEMA <database.schema>_plugin_<name> CASCADE`.
+
+### `unused-code`
+
+`find_dead_code` counts importing files, so it misses an unused export in a file that is imported for something else. This plugin searches for the exported *name* in all source files. `unused_code` lists the result and changes nothing; `unused_code_report` also stores it and writes a Markdown checklist with the date each finding was first seen and the new and resolved counts per run.
+
+Tests outside a service root are not searched unless you list them in `searchDirs`; without them, code that only tests use is reported as unused. A name that also appears elsewhere for another reason counts as used, so the list is not complete. For TypeScript alone, [knip](https://knip.dev) resolves real references and is more exact; run it as a check.
+
+## Background analysis
+
+Linters and analyzers need no plugin. A check keeps running after `run_check` answers `running`, and `check_results` returns the outcome later:
+
+```yaml
+checks:
+  commands:
+    - name: unused
+      command: npx knip
+      description: unused files, exports and dependencies
+      cwd: ./frontend
+      failurePattern: '^Unused '
+    - name: security
+      command: [semgrep, scan, --error, --quiet]
+      description: static security analysis
+      timeoutMs: 1800000
+```
+
+Run `contract-rag check` from cron, a git hook or CI to have results ready before an agent asks. The tools must be installed.
 
 ## Trust
 

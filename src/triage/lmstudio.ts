@@ -34,7 +34,7 @@ export async function triage(query: string, candidates: Contract[]): Promise<Tri
   return { mode: 'fallback', contracts: candidates };
 }
 
-export { httpError } from './client.js';
+export { httpError } from '../llm/http.js';
 
 async function askModel(query: string, candidates: Contract[]): Promise<Contract[]> {
   const list = candidates

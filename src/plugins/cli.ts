@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdirSync, copyFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
 import { createPool, ensureSchema } from '../db/index.js';
 import { describeError } from '../log.js';
 import { repoRoot } from '../paths.js';
+import { registerPlugin } from '../setup/config-cli.js';
 import { runAndRecord } from './checks.js';
 import { closePlugins, loadPlugins } from './loader.js';
 
@@ -49,10 +50,12 @@ export async function listPluginsCli(): Promise<void> {
   await pool.end();
 }
 
-/** `contract-rag new-plugin <file>`: writes the example plugin, never over an existing file. */
-export function newPluginCli(target: string | undefined): void {
-  if (!target) {
-    console.error('Usage: contract-rag new-plugin <file.mjs>');
+/** `contract-rag new-plugin <file> [template]`: writes a plugin from `templates/plugin`, never over an existing file, and adds it to contract-rag.yaml. */
+export function newPluginCli(target: string | undefined, template = 'example'): void {
+  const dir = path.join(repoRoot, 'templates', 'plugin');
+  const templates = readdirSync(dir).map((f) => path.basename(f, '.mjs'));
+  if (!target || !templates.includes(template)) {
+    console.error(`Usage: contract-rag new-plugin <file.mjs> [${templates.join('|')}]`);
     process.exitCode = 1;
     return;
   }
@@ -63,6 +66,11 @@ export function newPluginCli(target: string | undefined): void {
     return;
   }
   mkdirSync(path.dirname(file), { recursive: true });
-  copyFileSync(path.join(repoRoot, 'templates', 'plugin', 'example.mjs'), file);
-  console.log(`Wrote ${file}\n\nAdd it to contract-rag.yaml:\n  plugins:\n    - path: ./${path.relative(config.baseDir, file)}\n\nThen test it with: contract-rag plugins`);
+  copyFileSync(path.join(dir, `${template}.mjs`), file);
+  console.log(`Wrote ${file}`);
+  if (config.file && existsSync(config.file)) {
+    registerPlugin(config.file, file);
+    console.log(`Added it to \`plugins\` in ${config.file}`);
+  } else console.log(`Add it to contract-rag.yaml:\n  plugins:\n    - path: ./${path.relative(config.baseDir, file)}`);
+  console.log('\nSet its `options` if it has any (see the top of the file), test it with `contract-rag plugins`, then restart the MCP server: agents see its tools from then on.');
 }

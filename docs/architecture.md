@@ -21,6 +21,7 @@ mcp-contract-rag/
     ├── db/                    # all SQL, nowhere else (test/sql-location.test.ts)
     ├── parser/                # crawl, mtime + MD5 skip, extractors, sync
     ├── triage/                # OpenAI-compatible / Anthropic client + fallback
+    ├── llm/                   # model HTTP client, `llm()` for plugins
     ├── plugins/               # checks, databases, user plugins (plugins.md)
     ├── hooks/                 # Claude Code hooks (hooks.md)
     └── server/                # MCP tools, prompts, resources, stdio and HTTP

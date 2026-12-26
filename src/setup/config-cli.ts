@@ -36,6 +36,26 @@ export function setConfigValue(mainFile: string, key: string, value: string, sha
   return file;
 }
 
+/** Adds a module to `plugins` in the shared config file, keeping its comments. Does nothing when it is listed already. */
+export function registerPlugin(mainFile: string, pluginFile: string): void {
+  const before = readFileSync(mainFile, 'utf8');
+  const baseDir = path.dirname(mainFile);
+  const relative = path.relative(baseDir, pluginFile).replaceAll('\\', '/');
+  const doc = parseDocument(before);
+  const listed = (doc.toJS() as { plugins?: { path?: string }[] | null } | null)?.plugins;
+  if (listed?.some((p) => p?.path && path.resolve(baseDir, p.path) === path.resolve(pluginFile))) return;
+  const entry = doc.createNode({ path: relative.startsWith('.') ? relative : `./${relative}` });
+  if (listed?.length) doc.addIn(['plugins'], entry);
+  else doc.setIn(['plugins'], doc.createNode([entry]));
+  writeFileSync(mainFile, doc.toString({ lineWidth: 0 }));
+  try {
+    loadConfig(mainFile);
+  } catch (err) {
+    writeFileSync(mainFile, before);
+    throw err;
+  }
+}
+
 const USAGE = `contract-rag config                             show the settings in effect and the files they come from
 contract-rag config get <key>                   show one setting, e.g. database.schema
 contract-rag config set <key> <value> [--shared]

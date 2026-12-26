@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { httpError } from '../triage/client.js';
+import { httpError } from '../llm/http.js';
 import { Breaker } from '../triage/breaker.js';
 
 /** Everything needed to call the embedding endpoint. */
