@@ -22,6 +22,8 @@ const HELP = `contract-rag <command>
                                  sync the index now; --watch keeps it current until Ctrl-C
   check [name...]                run the configured checks (tests, lint, ...) and store the results for check_results
   plugins                        load the configured plugins and list their tools
+  models [text] [--url=U] [--provider=openai|anthropic]
+                                 list the models of the configured (or given) provider, to choose llm.model or triage.model
   new-plugin <file.mjs> [example|summarize-errors|unused-code]
                                  write a plugin to start from
   usage                          show recorded tool calls
@@ -59,6 +61,9 @@ switch (command) {
     break;
   case 'plugins':
     await (await import('./plugins/cli.js')).listPluginsCli();
+    break;
+  case 'models':
+    await (await import('./llm/models-cli.js')).runModelsCli(args);
     break;
   case 'new-plugin':
     (await import('./plugins/cli.js')).newPluginCli(args[0], args[1]);

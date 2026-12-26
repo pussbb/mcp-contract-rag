@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { anthropicMessage, DEFAULT_TEMPERATURE, describeModel, openAiJson, PROVIDER_DEFAULTS, type ModelSettings, type Prompt } from '../llm/http.js';
+import { anthropicMessage, baseUrl, DEFAULT_TEMPERATURE, describeModel, openAiJson, PROVIDER_DEFAULTS, type ModelSettings, type Prompt } from '../llm/http.js';
 
 export type TriageSettings = ModelSettings;
 
@@ -10,7 +10,7 @@ export function resolveTriage(cfg: typeof config.triage = config.triage, env: Re
   const d = PROVIDER_DEFAULTS[cfg.provider];
   return {
     provider: cfg.provider,
-    url: (cfg.url || d.url).replace(/\/+$/, ''),
+    url: baseUrl(cfg.url || d.url),
     model: cfg.model || d.model,
     apiKey: cfg.apiKey || env[d.keyEnv] || undefined,
     temperature: cfg.temperature === undefined ? DEFAULT_TEMPERATURE[cfg.provider] : cfg.temperature,
