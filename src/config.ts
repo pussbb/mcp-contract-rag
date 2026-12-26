@@ -76,6 +76,17 @@ const schema = z.object({
     /** anthropic only: includes the model's thinking. */
     maxOutputTokens: int.default(8192),
   }).prefault({}),
+  /** `contract-rag enrich`: descriptions written by the `llm` model for exports without a doc comment. Runs only on that command. */
+  enrich: z.object({
+    /** Entity types to describe. */
+    types: z.array(z.string()).default(['function', 'hook', 'component', 'class']),
+    /** Shorter definitions say all in their signature. */
+    minLines: int.default(4),
+    /** Requests at once. */
+    parallel: int.default(4),
+    /** Source code may go to a model on another machine. */
+    allowRemote: bool.default(false),
+  }).prefault({}),
   embeddings: z.object({
     /** Semantic search over exports with pgvector: off by default. Needs the `vector` extension (docker image pgvector/pgvector:pg18) and an OpenAI-compatible `/embeddings` endpoint. */
     enabled: bool.default(false),

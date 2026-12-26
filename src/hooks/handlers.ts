@@ -50,7 +50,7 @@ const LOAD_TOOLS = 'Tools are deferred: load first with ToolSearch `select:mcp__
 export function formatContext(contracts: Contract[], maxChars: number): string {
   const lines = contracts.map((c) => {
     const signature = (c.signature.split('\n')[0] ?? '').slice(0, 160);
-    const doc = c.description ? ` // ${c.description.slice(0, 100)}` : '';
+    const doc = c.description ? ` // ${c.description.slice(0, 100)}` : c.generatedDescription ? ` // generated: ${c.generatedDescription.slice(0, 100)}` : '';
     return `- ${c.name} [${c.type}] ${c.service}:${c.path} :: ${signature}${doc}`;
   });
   const head = [

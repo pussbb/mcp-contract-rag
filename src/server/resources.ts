@@ -13,7 +13,7 @@ export function toManifest(c: Contract) {
     name: c.name,
     type: c.type,
     signature: c.signature,
-    ...(c.description ? { description: c.description } : {}),
+    ...(c.description ? { description: c.description } : c.generatedDescription ? { generatedDescription: c.generatedDescription } : {}),
     usedBy: c.usedBy,
     ...(c.alsoIn?.length ? { alsoIn: c.alsoIn } : {}),
   };

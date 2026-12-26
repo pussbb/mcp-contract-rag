@@ -52,6 +52,6 @@ Update the docs in the same change when you alter the design.
 - `yarn db:up` start Postgres, `yarn index` sync all services from `contract-rag.yaml` (`--watch` keeps it current), `yarn build:dotnet` build the C# extractor, `yarn build` compile to `dist/` (hooks and the server start ~5x faster; `install-hooks` uses it while it is current), `yarn start` run the MCP server, `yarn demo` run an end-to-end demo against the test fixtures (needs `yarn db:up`)
 - `yarn install-hooks <project-dir>` add the Claude Code hooks to a project, `yarn install-skill <project-dir>` add the contract-rag skill (`docs/hooks.md`)
 - `contract-rag init [dir]`, `config`, `db up|down` (code in `src/setup/`) are what users of the npm package run. `package.json` `files` decides what ships; `test/setup.test.ts` checks it. Add new runtime assets there
-- `yarn checks [name]` run configured checks and store the results, `yarn plugins` load and list plugins (`enable`, `disable`, `remove <name>`)
+- `yarn checks [name]` run configured checks and store the results, `yarn plugins` load and list plugins (`enable`, `disable`, `remove <name>`), `yarn contract-rag enrich` let the `llm` model describe undocumented exports
 - CI (`.github/workflows/ci.yml`) runs install (which builds), typecheck, the C# extractor build and the tests against a Postgres service on every push and PR
 - `yarn typecheck` and `yarn test` must pass before a change is considered done

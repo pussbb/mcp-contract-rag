@@ -116,6 +116,7 @@ export async function deleteService(client: pg.PoolClient, service: string): Pro
 export async function deleteAll(client: pg.PoolClient): Promise<void> {
   await client.query('DELETE FROM codebase_tool_usage');
   await client.query('DELETE FROM codebase_check_runs');
+  await client.query('DELETE FROM codebase_generated_descriptions');
   await client.query('DELETE FROM codebase_files'); // cascades to exports, edges, deps
   await client.query('DELETE FROM codebase_docs');
   await client.query('DELETE FROM codebase_translation_files');

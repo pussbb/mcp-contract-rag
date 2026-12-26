@@ -24,6 +24,8 @@ const HELP = `contract-rag <command>
   plugins                        load the configured plugins and list their tools and tables
   plugins enable|disable <name>  turn a plugin on or off; its tables stay
   plugins remove <name> [--yes]  take a plugin out of contract-rag.yaml and delete its tables
+  enrich [--service=N] [--limit=N] [--dry-run] [--clear]
+                                 let the configured model describe exports that have no doc comment (--clear removes that again)
   models [text] [--url=U] [--provider=openai|anthropic]
                                  list the models of the configured (or given) provider, to choose llm.model or triage.model
   new-plugin <file.mjs> [example|summarize-errors|unused-code]
@@ -63,6 +65,9 @@ switch (command) {
     break;
   case 'plugins':
     await (await import('./plugins/cli.js')).runPluginsCli(args);
+    break;
+  case 'enrich':
+    await (await import('./enrich/index.js')).runEnrichCli(args);
     break;
   case 'models':
     await (await import('./llm/models-cli.js')).runModelsCli(args);

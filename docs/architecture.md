@@ -65,6 +65,17 @@ Index state is kept aligned automatically, with no manual indexing step.
    Each service root is walked once per sync and the list is shared by the code, docs, translation and GraphQL steps; docs use the same size + mtime check. When an extractor process fails (missing Python or .NET), its files keep their old rows and are stored without a hash, so they are retried: by the next `yarn index`, or by a running server after five minutes.
 4. For changed files, Babel parses the AST and extracts exported interfaces. Imports are resolved through `tsconfig-paths`, and one transaction updates PostgreSQL.
 
+### Generated descriptions (optional)
+
+Search depends on descriptions, and many exports have no doc comment. `contract-rag enrich` lets the `llm` model write one from the source, most imported exports first. It is a separate command, because a sync holds a lock during tool calls and must stay fast.
+
+- The text is stored in `codebase_generated_descriptions` with a hash of the definition, and shown in `codebase_exports.generated_description`. Keyword search, embeddings and triage use it only where there is no doc comment. Tools return it as `generatedDescription`, never as `description`: it is a guess of a model.
+- When a file is indexed again, the sync puts a stored text back only if the hash still matches. After an edit the export has none until the next `enrich`, which only does what is missing.
+- A run can be stopped at any time. `--dry-run` shows how much there is to do, `--limit=N` does a part, `--clear` removes all of it. `index --reset` keeps the stored texts, so indexing again restores them; `--reset-all` deletes them.
+- Source code leaves the machine only with `enrich.allowRemote: true`.
+
+[`evaluation.md`](./evaluation.md) has the measurement behind it.
+
 ### B. Local LLM triage and context compression
 
 For a call such as `match_internal_utilities(query: "currency conversion")`:

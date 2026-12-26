@@ -26,4 +26,4 @@ Result of December 2026, `google/gemma-3-4b`, two real projects (TypeScript and 
 | an undocumented export | 45 | 8 → 19 | 14 → 27 |
 | a documented export (control) | 16 | 8 → 7 | 11 → 11 |
 
-Limits: the questions were written by the author of the trial from the source, before any description existed. The index was smaller than a full one, where more exports compete. Nothing is generated during a normal sync yet.
+Limits: the questions were written by the author of the trial from the source, before any description existed. The index was smaller than a full one, where more exports compete. `contract-rag enrich` does this for a real index.

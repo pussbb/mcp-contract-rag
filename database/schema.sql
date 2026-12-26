@@ -69,12 +69,25 @@ CREATE TABLE IF NOT EXISTS codebase_tool_usage (
 );
 
 CREATE INDEX IF NOT EXISTS idx_exports_name_trgm ON codebase_exports USING gin (entity_name gin_trgm_ops);
+-- Written by `contract-rag enrich` for exports without a doc comment. Never set when `description` is.
+ALTER TABLE codebase_exports ADD COLUMN IF NOT EXISTS generated_description TEXT;
+-- The search vector of older versions does not cover it: drop that one, it is added again below.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_attribute a JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+        WHERE a.attrelid = 'codebase_exports'::regclass AND a.attname = 'search_tsv'
+          AND pg_get_expr(d.adbin, d.adrelid) NOT LIKE '%generated_description%'
+    ) THEN
+        ALTER TABLE codebase_exports DROP COLUMN search_tsv;
+    END IF;
+END $$;
 -- Full-text vector over name (A), description (B) and signature (C). The 'simple' config keeps code words
 -- unstemmed; camelCase names are split so `getUserById` yields get, user, by, id. Generated + STORED, so it
 -- stays consistent with the columns without a trigger.
 ALTER TABLE codebase_exports ADD COLUMN IF NOT EXISTS search_tsv tsvector GENERATED ALWAYS AS (
     setweight(to_tsvector('simple', regexp_replace(regexp_replace(entity_name, '([a-z0-9])([A-Z])', '\1 \2', 'g'), '([A-Z]+)([A-Z][a-z])', '\1 \2', 'g')), 'A')
-    || setweight(to_tsvector('simple', coalesce(description, '')), 'B')
+    || setweight(to_tsvector('simple', coalesce(description, generated_description, '')), 'B')
     || setweight(to_tsvector('simple', left(signature, 1000)), 'C')
 ) STORED;
 -- Case-insensitive exact and prefix lookups of find_symbol's fallback.
@@ -89,6 +102,19 @@ CREATE INDEX IF NOT EXISTS idx_external_deps_pkg ON codebase_external_deps (pack
 ALTER TABLE codebase_files ADD COLUMN IF NOT EXISTS size_bytes BIGINT;
 ALTER TABLE codebase_files ADD COLUMN IF NOT EXISTS mtime_ms BIGINT;
 ALTER TABLE codebase_exports ADD COLUMN IF NOT EXISTS is_default BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Generated descriptions with the hash of the code they describe. They outlive re-indexing: the sync puts one back
+-- on its export while the code is unchanged. No foreign key, because files are deleted and inserted again.
+CREATE TABLE IF NOT EXISTS codebase_generated_descriptions (
+    service_name TEXT NOT NULL,
+    file_path    TEXT NOT NULL,
+    entity_name  TEXT NOT NULL,
+    source_hash  TEXT NOT NULL,
+    description  TEXT NOT NULL,
+    model        TEXT NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT codebase_generated_descriptions_pk PRIMARY KEY (service_name, file_path, entity_name)
+);
 
 CREATE TABLE IF NOT EXISTS codebase_meta (
     key   TEXT PRIMARY KEY,
