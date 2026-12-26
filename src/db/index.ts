@@ -4,6 +4,7 @@ export { searchExports, streamTopExports, streamSymbols, streamSymbolsLoose, str
 export { readOnlyQuery, describeTables, isReadStatement, type ReadOnlyResult, type ReadOnlyLimits } from './readonly.js';
 export { recordCheckResult, latestCheckResults, type CheckResult, type CheckStatus, type StoredCheckResult } from './checks.js';
 export { deferredPluginStore, dropPluginSchema, openPluginStore, pluginSchema, pluginTables, type PluginTables, type PluginStore } from './plugin-store.js';
+export * from './descriptions.js';
 export { recordToolUsage, usageSummary, type ToolUsage, type UsageSummaryRow } from './usage.js';
 export { streamRows } from './stream.js';
 export * from './sync.js';

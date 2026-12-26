@@ -12,6 +12,8 @@ export interface Contract {
   type: string;
   signature: string;
   description: string | null;
+  /** Written by a model (`contract-rag enrich`); only set when there is no `description`. */
+  generatedDescription?: string | null;
   usedBy: number;
   /** Other `service:path` locations of an export with the same name and signature, set by `collapseDuplicates`. */
   alsoIn?: string[];
@@ -63,7 +65,7 @@ const escapeLikePattern = (s: string) => s.replace(/[\\%_]/g, '\\$&');
 
 const SELECT = `
   SELECT e.id, e.service_name AS service, f.language, e.file_path AS path, e.entity_name AS name, e.entity_type AS type,
-         e.signature, e.description, e.priority_score,
+         e.signature, e.description, e.generated_description AS "generatedDescription", e.priority_score,
          (SELECT count(*)::int FROM codebase_edges ed WHERE ed.service_name = e.service_name AND ed.to_file = e.file_path) AS "usedBy"`;
 
 const FROM = `FROM codebase_exports e JOIN codebase_files f ON f.service_name = e.service_name AND f.file_path = e.file_path`;
@@ -87,9 +89,9 @@ function buildRelevanceClause(tokens: string[], ids: string[], params: (string |
     const fuzzy = fuzzyTokens.has(t) ? ` + CASE WHEN entity_name NOT ILIKE ${sub} AND ${push(t)} <% entity_name THEN 2 ELSE 0 END` : '';
     return {
       score: `(CASE WHEN lower(entity_name) = ${exact} THEN 6 WHEN entity_name ILIKE ${prefix} THEN 4 WHEN entity_name ILIKE ${sub} THEN 3 ELSE 0 END${fuzzy}
-             + CASE WHEN description ILIKE ${sub} THEN 1 ELSE 0 END
+             + CASE WHEN coalesce(description, generated_description) ILIKE ${sub} THEN 1 ELSE 0 END
              + CASE WHEN signature ILIKE ${sub} THEN 1 ELSE 0 END)`,
-      hit: `(entity_name ILIKE ${sub} OR description ILIKE ${sub} OR signature ILIKE ${sub})::int`,
+      hit: `(entity_name ILIKE ${sub} OR coalesce(description, generated_description) ILIKE ${sub} OR signature ILIKE ${sub})::int`,
     };
   });
   const idScores = ids.map((id) => {

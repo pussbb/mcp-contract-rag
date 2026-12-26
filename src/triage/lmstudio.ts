@@ -38,7 +38,7 @@ export { httpError } from '../llm/http.js';
 
 async function askModel(query: string, candidates: Contract[]): Promise<Contract[]> {
   const list = candidates
-    .map((c, i) => `[${i}] ${c.name} (${c.type}) in ${c.service}:${c.path}\n    ${c.signature.split('\n')[0]}\n    ${c.description ?? ''}`)
+    .map((c, i) => `[${i}] ${c.name} (${c.type}) in ${c.service}:${c.path}\n    ${c.signature.split('\n')[0]}\n    ${c.description ?? c.generatedDescription ?? ''}`)
     .join('\n');
   const picked = await selectIndexes({
     system: `You select existing internal code that a developer can reuse. Given a request and numbered candidates, return the indexes of the ${config.triage.keep} best matches at most, best first. Skip candidates that are unrelated, incompatible or deprecated. Answer only with JSON: {"selected":[0,1]}`,

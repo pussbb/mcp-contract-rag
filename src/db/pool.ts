@@ -6,7 +6,7 @@ import { databasePath } from '../paths.js';
 import { ensureEmbeddingSchema } from './embeddings.js';
 
 /** Bump when database/schema.sql changes; the file is idempotent and re-applied on mismatch. */
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 /** All tables live in `database.schema`; unqualified names resolve through search_path. */
 export function createPool(): pg.Pool {

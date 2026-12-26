@@ -12,7 +12,7 @@ import { describeError, logError } from '../log.js';
 import { config, languageOf, SOURCE_EXTENSIONS, type Language, type ServiceConfig } from '../config.js';
 import {
   createPool, deleteFiles, deleteService, deleteAll, ensureSchema, inSyncTransaction, loadStoredFiles, recomputePriority,
-  replaceEdges, replaceExports, replaceExternalDeps, replaceFieldUsage, upsertFiles,
+  replaceEdges, replaceExports, replaceExternalDeps, replaceFieldUsage, restoreGeneratedDescriptions, upsertFiles,
   type DependencyRecord, type EdgeRecord, type ExportRecord, type FieldUsageRecord, type FileRecord, type StoredFile,
   loadStoredDocs, upsertDocs, touchDocs, deleteDocs, type DocRecord,
   loadStoredTranslationFiles, deleteTranslationFiles, replaceTranslationFiles, replaceTranslationUsage, getUsageScanState, setUsageScanState,
@@ -23,6 +23,7 @@ import {
 } from '../db/index.js';
 import { analyzeDotnet, packageForNamespace, resolveDotnetEdges } from './dotnet.js';
 import { runExtractor } from './external.js';
+import { definitionHash, definitionOf } from './definition.js';
 import { analyzeSource, type Analysis } from './extract.js';
 import { createResolver, externalPackage, type Resolver } from './resolve.js';
 import { crawlDocs, extractDocs, getChangedDocPaths, isDocFile } from './docs.js';
@@ -363,6 +364,10 @@ export async function syncService(service: ServiceConfig, { pool, log = () => {}
       // Write all changes to the database
       await upsertFiles(client, name, [...analyzed.map(record), ...retry.map((p) => ({ ...record(p), hash: '', mtime: 0 }))]);
       await replaceExports(client, name, analyzed, exportRows);
+      await restoreGeneratedDescriptions(client, name, analyzed, (rel, entity) => {
+        const source = definitionOf(textOf(rel), entity);
+        return source && definitionHash(source);
+      });
       await replaceEdges(client, name, edgeSources, edges);
       await replaceExternalDeps(client, name, edgeSources, deps);
       await replaceFieldUsage(client, name, edgeSources, fieldUsageRows);

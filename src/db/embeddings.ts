@@ -58,7 +58,7 @@ export interface PendingExport {
 /** Exports without an embedding, most important first, so a first run is useful before it finishes. */
 export async function pendingEmbeddings(pool: pg.Pool, limit: number): Promise<PendingExport[]> {
   const { rows } = await pool.query(
-    `SELECT id, entity_name AS name, entity_type AS type, description, signature
+    `SELECT id, entity_name AS name, entity_type AS type, coalesce(description, generated_description) AS description, signature
        FROM codebase_exports WHERE embedding IS NULL ORDER BY priority_score DESC, id LIMIT $1`,
     [limit],
   );

@@ -13,11 +13,12 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { z } from 'zod';
 import { config } from '../src/config.js';
 import { createPool, dropSchema, ensureSchema, searchExports } from '../src/db/index.js';
 import { embedPending, embedQuery } from '../src/embeddings/index.js';
-import { askLlm, resolveLlm } from '../src/llm/index.js';
+import { describeSource } from '../src/enrich/index.js';
+import { resolveLlm } from '../src/llm/index.js';
+import { definitionOf } from '../src/parser/definition.js';
 import { syncAll } from '../src/parser/indexer.js';
 
 interface Item { service: string; path: string; name: string; type: string; signature: string; source: string }
@@ -34,22 +35,6 @@ const file = (name: string) => path.join(dir, name);
 const load = <T>(name: string): T => JSON.parse(readFileSync(file(name), 'utf8')) as T;
 const save = (name: string, value: unknown) => writeFileSync(file(name), JSON.stringify(value, null, 1));
 const keyOf = (e: { service: string; path: string; name: string }) => `${e.service}:${e.path}#${e.name}`;
-
-/** The definition of `name`: its first line and what is indented below it, at most 60 lines. */
-function definition(text: string, name: string): string | null {
-  const lines = text.split(/\r?\n/);
-  const escaped = name.replace(/\$/g, '\\$');
-  const at = lines.findIndex((l) => new RegExp(String.raw`^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:def|class|function\*?|const|let)\s+${escaped}(?![\w$])`).test(l));
-  if (at < 0) return null;
-  const indent = lines[at]!.search(/\S/);
-  let end = at + 1;
-  while (end < lines.length && end - at < 60) {
-    const line = lines[end]!;
-    if (line.trim() && line.search(/\S/) <= indent && !/^\s*[)\]}]/.test(line)) break;
-    end++;
-  }
-  return lines.slice(at, end).join('\n').trim().slice(0, 4000);
-}
 
 /** The same order on every run, unrelated to name, path or priority. */
 const SHUFFLE = `md5(service_name || file_path || entity_name || 'trial')`;
@@ -68,7 +53,7 @@ async function sample(count: number): Promise<void> {
   for (const row of rows as Omit<Item, 'source'>[]) {
     if (items.length === count) break;
     if (/(^|\/)(tests?|__tests?__|alembic|migrations|old)\//.test(row.path)) continue;
-    const source = definition(readFileSync(path.join(roots.get(row.service)!, row.path), 'utf8'), row.name);
+    const source = definitionOf(readFileSync(path.join(roots.get(row.service)!, row.path), 'utf8'), row.name);
     if (source && source.split('\n').length >= 4) items.push({ ...row, source }); // a one-liner says all in its signature
   }
   await pool.query(
@@ -120,11 +105,7 @@ async function describe(items: Item[], model: string): Promise<Record<string, st
   };
   const one = async (item: Item): Promise<void> => {
     try {
-      const { description } = await askLlm({
-        system: 'Describe what this code does for a developer who searches for existing code to reuse. One or two sentences, at most 40 words. Say what it does and what it returns or changes, in plain words, including common terms for the task. State only what the code shows. Do not repeat the name and do not start with "This function".',
-        input: `File: ${item.path}\n\n${item.source}`,
-        schema: z.object({ description: z.string().min(1).max(600) }),
-      }, settings);
+      const description = await describeSource(item.path, item.source, settings);
       done[keyOf(item)] = description;
       made++;
     } catch (err) {
