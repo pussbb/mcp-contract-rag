@@ -43,6 +43,19 @@ triage:
   apiKey: ${ANTHROPIC_API_KEY}
   timeoutMs: 20000
 ```
+
+Any other provider with an OpenAI-compatible API works through `provider: openai` and its `url`, for `triage`, `llm` and `embeddings`. For example NVIDIA:
+
+```yaml
+llm:
+  provider: openai
+  url: https://integrate.api.nvidia.com/v1
+  model: google/gemma-3-12b-it
+  apiKey: ${NVIDIA_API_KEY}
+```
+
+Always set `apiKey` for such a provider: without it, `OPENAI_API_KEY` is sent to that `url` when it is set. `contract-rag models [text]` lists the models of the configured provider, and `contract-rag models gemma --url=https://...` those of another one before you configure it (no key is sent there). A provider or model that rejects JSON schemas gets the schema in the prompt instead; the answer is checked in both cases.
+
 | `triage.cooldownMs` | `60000` | after a failed local-model call, skip the model for this long and return the ranked rows (0 disables); avoids waiting for `timeoutMs` on every call while LM Studio is down |
 | `llm.provider` / `url` / `model` / `apiKey` | the ones in `triage` | model behind `llm()` in plugins ([`plugins.md`](./plugins.md)); used even when `triage.enabled` is off. Analysis usually needs a larger model than triage. Triage's url and key are not reused for another provider, nor its key for another `url`; `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` still apply. **A hosted provider receives whatever the plugin passes in** |
 | `llm.temperature` | same as `triage.temperature` | see there |

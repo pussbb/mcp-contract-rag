@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { after, before, test } from 'node:test';
 import { z } from 'zod';
 import { config } from '../src/config.js';
+import { baseUrl, jsonIn, listModels } from '../src/llm/http.js';
 import { askLlm, resolveLlm, toOutputSchema, type LlmSettings } from '../src/llm/index.js';
 
 interface Seen { path: string; headers: IncomingMessage['headers']; body: any }
@@ -12,13 +13,20 @@ let base: string;
 let seen: Seen | undefined;
 let reply: unknown = {};
 let hang = false;
+let refuseSchema = false;
+let requests = 0;
 
 before(async () => {
   server = createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
-      seen = { path: req.url ?? '', headers: req.headers, body: JSON.parse(raw) };
+      requests++;
+      seen = { path: req.url ?? '', headers: req.headers, body: raw ? JSON.parse(raw) : null };
+      if (refuseSchema && seen.body?.response_format) {
+        res.writeHead(400).end(JSON.stringify({ error: { message: 'response_format json_schema is not supported by this model' } }));
+        return;
+      }
       if (!hang) res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(reply));
     });
   });
@@ -104,4 +112,40 @@ test('resolveLlm inherits triage, but never sends its key or url somewhere else'
   assert.deepEqual(pick({ model: 'big' }), ['http://a/v1', 'big', 'secret', 0]);
   assert.deepEqual(pick({ url: 'http://b/v1' }), ['http://b/v1', 'small', undefined, 0]);
   assert.deepEqual(pick({ provider: 'anthropic' }), ['https://api.anthropic.com', 'claude-haiku-5-5', undefined, null]);
+});
+
+test('a provider that refuses JSON schemas gets the schema in the prompt, and is not asked twice again', async () => {
+  refuseSchema = true;
+  requests = 0;
+  try {
+    const s = settings({ model: 'no-schema' });
+    reply = openAi('<think>maybe {"n":9}</think>Here it is:\n```json\n{"n":2}\n```');
+    assert.deepEqual(await askLlm({ system: 's', input: 'x', schema }, s), { n: 2 });
+    assert.equal(requests, 2);
+    assert.match(seen!.body.messages[0].content, /matches this JSON schema.*"n"/s);
+    await askLlm({ system: 's', input: 'x', schema }, s);
+    assert.equal(requests, 3);
+  } finally {
+    refuseSchema = false;
+  }
+});
+
+test('jsonIn finds the object and still fails on text without one', () => {
+  assert.deepEqual(jsonIn(' {"a":{"b":1}} thanks'), { a: { b: 1 } });
+  assert.throws(() => jsonIn('sorry'));
+});
+
+test('baseUrl accepts the endpoint urls that providers show', () => {
+  for (const end of ['', '/', '/models', '/models/', '/chat/completions', '/embeddings']) assert.equal(baseUrl(`https://integrate.api.nvidia.com/v1${end}`), 'https://integrate.api.nvidia.com/v1');
+});
+
+test('listModels reads both kinds of provider and sends the key the way each expects', async () => {
+  reply = { data: [{ id: 'b' }, { id: 'a' }] };
+  assert.deepEqual(await listModels({ provider: 'openai', url: `${base}/v1`, apiKey: 'k', timeoutMs: 1000 }), ['a', 'b']);
+  assert.deepEqual([seen!.path, seen!.headers.authorization], ['/v1/models', 'Bearer k']);
+  reply = { data: [{ id: 'claude-x' }], has_more: false, last_id: 'claude-x' };
+  assert.deepEqual(await listModels({ provider: 'anthropic', url: base, apiKey: 'k', timeoutMs: 1000 }), ['claude-x']);
+  assert.deepEqual([seen!.path, seen!.headers['x-api-key']], ['/v1/models?limit=1000', 'k']);
+  reply = {};
+  await assert.rejects(listModels({ provider: 'openai', url: `${base}/v1`, timeoutMs: 1000 }), /did not return a model list/);
 });

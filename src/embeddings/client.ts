@@ -1,5 +1,5 @@
 import { config } from '../config.js';
-import { httpError } from '../llm/http.js';
+import { baseUrl, httpError } from '../llm/http.js';
 import { Breaker } from '../triage/breaker.js';
 
 /** Everything needed to call the embedding endpoint. */
@@ -21,7 +21,7 @@ export const embeddingBreaker = new Breaker(() => config.embeddings.cooldownMs);
 /** The `embeddings` config with the key from the environment when not set. */
 export function resolveEmbeddings(cfg: typeof config.embeddings = config.embeddings, env: Record<string, string | undefined> = process.env): EmbeddingSettings {
   return {
-    url: cfg.url.replace(/\/+$/, ''),
+    url: baseUrl(cfg.url),
     model: cfg.model,
     apiKey: cfg.apiKey || env.OPENAI_API_KEY || undefined,
     dimensions: cfg.dimensions,

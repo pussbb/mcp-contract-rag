@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { config } from '../config.js';
-import { anthropicMessage, DEFAULT_TEMPERATURE, describeModel, openAiJson, PROVIDER_DEFAULTS, type ModelSettings, type Prompt } from './http.js';
+import { anthropicMessage, baseUrl, DEFAULT_TEMPERATURE, describeModel, openAiJson, PROVIDER_DEFAULTS, type ModelSettings, type Prompt } from './http.js';
 
 export interface LlmSettings extends ModelSettings {
   maxInputChars: number;
@@ -28,7 +28,7 @@ export function resolveLlm(cfg: Pick<typeof config, 'llm' | 'triage'> = config, 
   const sameHost = !llm.url || llm.url === base?.url;
   return {
     provider,
-    url: (llm.url || base?.url || d.url).replace(/\/+$/, ''),
+    url: baseUrl(llm.url || base?.url || d.url),
     model: llm.model || base?.model || d.model,
     apiKey: llm.apiKey || (sameHost ? base?.apiKey : undefined) || env[d.keyEnv] || undefined,
     temperature: temperature === undefined ? DEFAULT_TEMPERATURE[provider] : temperature,
