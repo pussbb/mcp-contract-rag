@@ -28,6 +28,7 @@ import { analyzeSource, type Analysis } from './extract.js';
 import { createResolver, externalPackage, type Resolver } from './resolve.js';
 import { crawlDocs, extractDocs, getChangedDocPaths, isDocFile } from './docs.js';
 import { resolveEndpoints, type ApiFacts } from './api.js';
+import { findPothos } from './pothos.js';
 import { findEmbeddedGraphql, GRAPHQL_EXTENSIONS, graphqlScanSignature, isGraphqlFile, isGraphqlSource, parseGraphqlText } from './graphql.js';
 import { findTranslationUsages, isTranslationFile, TRANSLATION_EXTENSIONS, parseLocaleFile, usageScanSignature } from './translations.js';
 
@@ -492,7 +493,7 @@ async function syncTranslations(
 
 /**
  * GraphQL names: schema and operation files (`.graphql`, hash-tracked like locale files) and the `gql`/`graphql`
- * templates embedded in changed TypeScript and Python files. Embedded documents are rescanned for all files the
+ * templates embedded in changed TypeScript and Python files, and the types and fields that Pothos code defines. Embedded documents are rescanned for all files the
  * first time and when `graphql.*` settings change. Rows of deleted files are pruned.
  */
 async function syncGraphql(
@@ -546,10 +547,14 @@ async function syncGraphql(
     const lang = languageOf(rel);
     return (lang === 'typescript' || lang === 'python') && isGraphqlSource(rel) && (rescan || changedSet.has(rel));
   });
+  const resolver = createResolver(root, new Set(sources));
   const rows: GraphqlRowRecord[] = [];
   await mapLimit(scan, IO_CONCURRENCY, async (rel) => {
     const text = texts.get(rel) ?? (await readFile(path.join(root, rel), 'utf8'));
     for (const r of findEmbeddedGraphql(text, languageOf(rel)!)) rows.push({ path: rel, ...r });
+    if (languageOf(rel) !== 'typescript') return;
+    // A type from another file: store the file instead of the specifier.
+    for (const r of findPothos(text, rel)) rows.push({ path: rel, ...r, ...(r.kind === 'resolver' && r.type ? { type: resolver(rel, r.type) ?? '' } : {}) });
   });
   await replaceGraphqlRows(client, name, scan, rows);
   await pruneGraphql(client, name, [...sources, ...gqlRels]);

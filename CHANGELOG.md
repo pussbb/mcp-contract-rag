@@ -12,6 +12,7 @@ What to do when you upgrade: `docs/upgrading.md`.
 - `plugins[].enabled`, `contract-rag plugins enable|disable <name>`, and `contract-rag plugins remove <name>`, which also deletes the plugin's tables.
 - `contract-rag models [text] [--url=...]` lists and searches the models of a provider.
 - `find_endpoint` covers Flask (blueprints, class-based views, Flask-RESTful) and Django (URLconfs, class-based views, REST framework routers and serializers), next to FastAPI. Python files are read again once on the next sync.
+- `find_graphql` returns `implementedIn` for Pothos schemas: the file and line of a field's resolver, or of a type. TypeScript files are scanned for GraphQL again once on the next sync.
 - Models that reject JSON schema output work for triage and `llm()`: they get the schema in the prompt. A configured `url` may end in `/models` or another endpoint.
 
 ### Changed

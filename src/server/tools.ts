@@ -301,7 +301,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'Find a GraphQL field, type or variable',
       annotations: READ_ONLY,
       description:
-        'Use INSTEAD of grepping .graphql schemas and gql`...` / graphql(`...`) operations for a GraphQL name: a field (`resultingMarketId`), `Type.field`, a type, an enum value or an operation variable, case-insensitive. Returns `definitions` (schema type + declared type, file, line), `fields` when the name is a type, and `usedIn`: every operation or fragment that selects the field or declares the variable, with file, line, operation name and the field path (`proposals.items`). Generated code is not indexed.',
+        'Use INSTEAD of grepping .graphql schemas and gql`...` / graphql(`...`) operations for a GraphQL name: a field (`resultingMarketId`), `Type.field`, a type, an enum value or an operation variable, case-insensitive. Returns `definitions` (schema type + declared type, file, line), `implementedIn` (Pothos code-first schemas: file and line of the resolver, or of the type), `fields` when the name is a type, and `usedIn`: every operation or fragment that selects the field or declares the variable, with file, line, operation name and the field path (`proposals.items`). Generated code is not indexed.',
       inputSchema: z.object({
         name: text().min(2).describe('GraphQL name, e.g. "resultingMarketId", "Market.title", "SubmissionStatus" or "limit"'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
@@ -311,7 +311,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       const bad = await unknownServiceError(pool, service);
       if (bad) return bad;
       const r = await searchGraphql(pool, name, 20, service);
-      const hint = r.definitions.length || r.usedIn.length ? undefined : 'No GraphQL type, field, enum value or variable matches. Schemas are read from .graphql/.gql files and gql/graphql templates; generated code is excluded (`graphql.exclude`).';
+      const hint = r.definitions.length || r.implementedIn.length || r.usedIn.length ? undefined : 'No GraphQL type, field, enum value or variable matches. Schemas are read from .graphql/.gql files, gql/graphql templates and Pothos builder calls; generated code is excluded (`graphql.exclude`).';
       return reply({ name, ...r, hint });
     },
   );

@@ -460,7 +460,10 @@ test('the Node.js GraphQL demo project is indexed: symbols, importers, unused ex
 
   const gql = await call('find_graphql', { name: 'availableCopies', service });
   assert.deepEqual(gql.definitions.map((d: { parent: string; type: string; path: string }) => [d.parent, d.type, d.path]), [['Book', 'Int!', 'schema.graphql']]);
-  assert.equal((await call('find_graphql', { name: 'borrowBook', service })).definitions[0].type, '(bookId: ID!): Loan!');
+  const mutation = await call('find_graphql', { name: 'Mutation.borrowBook', service });
+  assert.equal(mutation.definitions[0].type, '(bookId: ID!): Loan!');
+  assert.deepEqual(mutation.implementedIn.map((i: { name: string; path: string }) => [i.name, i.path]), [['Mutation.borrowBook', 'src/graphql/types/loan.ts']]);
+  assert.equal((await call('find_graphql', { name: 'Loan', service })).implementedIn[0].path, 'src/graphql/types/loan.ts');
 
   const dead = await call('find_dead_code', { maxUsage: 0, service });
   // Usage counts per file: the unused `extendLoan` shares one with functions that are imported, so it is not listed.
@@ -468,6 +471,22 @@ test('the Node.js GraphQL demo project is indexed: symbols, importers, unused ex
   const files = (await call('find_file', { service })).map((f: { path: string }) => f.path);
   assert.ok(files.includes('src/graphql/types/loan.ts'));
   assert.ok(!files.includes('test/app.test.ts'));
+});
+
+test('find_graphql finds a Pothos resolver whose type comes from another file, directly or through a re-export', opts, async () => {
+  const dir = path.join(gqlDir, 'src', 'code');
+  mkdirSync(dir);
+  writeFileSync(path.join(dir, 'run.ts'), "export const Run = builder.objectRef<Row>('ReconciliationRun');\n");
+  writeFileSync(path.join(dir, 'index.ts'), "export * from './run.js';\n");
+  writeFileSync(path.join(dir, 'relations.ts'), "import { Run as R } from './run.js';\nbuilder.objectFields(R, (t) => ({ startedBy: t.int({}) }));\n");
+  writeFileSync(path.join(dir, 'more.ts'), "import { Run } from './index.js';\nbuilder.objectFields(Run, (t) => ({ finishedBy: t.int({}) }));\n");
+  const names = async (name: string) => (await call('find_graphql', { name, service: 'gql-fixture' })).implementedIn.map((i: { name: string; path: string; line: number }) => [i.name, i.path, i.line]);
+  assert.deepEqual(await names('ReconciliationRun.startedBy'), [['ReconciliationRun.startedBy', 'src/code/relations.ts', 2]]);
+  assert.deepEqual(await names('finishedBy'), [['ReconciliationRun.finishedBy', 'src/code/more.ts', 2]]);
+
+  // Only the file with the ref changes; the fields that extend the type follow.
+  writeFileSync(path.join(dir, 'run.ts'), "export const Run = builder.objectRef<Row>('AuditRun');\n// renamed\n");
+  assert.deepEqual(await names('startedBy'), [['AuditRun.startedBy', 'src/code/relations.ts', 2]]);
 });
 
 test('find_endpoint serves the indexed FastAPI demo project', opts, async () => {

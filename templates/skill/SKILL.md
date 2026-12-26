@@ -27,7 +27,7 @@ An index of the exported contracts, import graph and docs of this codebase, serv
 | Who reads field `x` of an export (`logout` off `useAuth()`)? | `find_symbol` with `x` returns `fieldOwners`, then `get_field_usage` with `field` |
 | What do the docs say about X? | `search_documents` |
 | Translation key or visible text: languages, missing ones, where used | `find_text` |
-| GraphQL field, type, enum value or variable | `find_graphql` |
+| GraphQL field, type, enum value or variable, and its Pothos resolver | `find_graphql` |
 | FastAPI, Flask or Django endpoint: parameters, models, handler | `find_endpoint` |
 | Services, unused exports | `list_services`, `find_dead_code` |
 

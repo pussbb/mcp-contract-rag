@@ -4,7 +4,7 @@ import type { Comment } from '@babel/types';
 import type { ApiFacts } from './api.js';
 
 // Babel node with loose property access: the extractor duck-types over many node shapes.
-type AstNode = Record<string, any>;
+export type AstNode = Record<string, any>;
 
 export type EntityType = 'component' | 'hook' | 'function' | 'class' | 'abstract_class' | 'interface' | 'type' | 'enum' | 'const';
 
@@ -56,18 +56,23 @@ const MAX_SIGNATURE_LENGTH = 1200;
 const MAX_DESCRIPTION_LENGTH = 400;
 const MAX_CLASS_MEMBERS_TO_SHOW = 20;
 
+/** Babel AST of a TypeScript or JavaScript file; syntax errors that can be recovered from are ignored. */
+export function parseModule(code: string, filePath: string) {
+  const isTs = /\.([cm]ts|tsx?)$/.test(filePath);
+  const plugins: ParserPlugin[] = ['decorators-legacy'];
+  if (isTs) plugins.push('typescript');
+  if (!isTs || /\.[tj]sx$/.test(filePath)) plugins.push('jsx');
+  return parse(code, { sourceType: 'module', plugins, errorRecovery: true });
+}
+
 /**
  * Parse one source file and return its exported contracts and raw import specifiers.
  * Re-exports (`export { x } from './y'`) produce no contract, only an import specifier,
  * so the graph edge points at the barrel and the barrel's own edge points at the provider.
  */
 export function analyzeSource(code: string, filePath: string): Analysis {
-  const isTs = /\.([cm]ts|tsx?)$/.test(filePath);
   const isJsxFile = /\.[tj]sx$/.test(filePath);
-  const plugins: ParserPlugin[] = ['decorators-legacy'];
-  if (isTs) plugins.push('typescript');
-  if (!isTs || isJsxFile) plugins.push('jsx');
-  const ast = parse(code, { sourceType: 'module', plugins, errorRecovery: true });
+  const ast = parseModule(code, filePath);
   const body = ast.program.body as AstNode[];
   const slice = (n: AstNode) => code.slice(n.start, n.end);
 

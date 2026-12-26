@@ -9,9 +9,10 @@ import { config, type Language } from '../config.js';
  * - `field` / `enum_value`: a schema field (`parent` = its type, `type` = `(args): Type!`) or enum value
  * - `selection`: a field selected in an operation or fragment (`parent` = dotted path of the parent fields, `op` = operation name)
  * - `variable`: an operation variable (`type` = its declared type)
+ * - `code_type` / `resolver`: a type or field defined in code, see `findPothos`
  */
 export interface GraphqlRow {
-  kind: 'type' | 'field' | 'enum_value' | 'selection' | 'variable';
+  kind: 'type' | 'field' | 'enum_value' | 'selection' | 'variable' | 'code_type' | 'resolver';
   parent: string;
   name: string;
   type: string;
@@ -118,5 +119,5 @@ export function findEmbeddedGraphql(source: string, language: Language): Graphql
 /** Changes when the settings that decide what is found change, so the index is rescanned. */
 export function graphqlScanSignature(): string {
   const { enabled, exclude } = config.graphql;
-  return createHash('md5').update(JSON.stringify([enabled, exclude, 1])).digest('hex');
+  return createHash('md5').update(JSON.stringify([enabled, exclude, 2])).digest('hex');
 }

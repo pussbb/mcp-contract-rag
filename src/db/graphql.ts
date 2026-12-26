@@ -94,8 +94,18 @@ export interface GraphqlUsage {
   line: number;
 }
 
+/** Code that defines a type or field of a code-first schema: for a field, its resolver. */
+export interface GraphqlImplementation {
+  service: string;
+  /** `Mutation.borrowBook`, or `Book` for a type. */
+  name: string;
+  path: string;
+  line: number;
+}
+
 export interface GraphqlResult {
   definitions: GraphqlDefinition[];
+  implementedIn: GraphqlImplementation[];
   /** When the name is a schema type: its fields. */
   fields: { name: string; type: string }[];
   usedIn: GraphqlUsage[];
@@ -107,7 +117,7 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
 /**
  * Looks up a GraphQL name: a type, field, enum value, or operation variable. `Type.field` narrows definitions to that type.
  * Matches the exact name ignoring case; when nothing matches, names containing the text. Returns the schema definitions
- * and every operation that selects the field or declares the variable, with file and line.
+ * the code that implements them in a code-first schema, and every operation that selects the field or declares the variable, with file and line.
  */
 export async function searchGraphql(pool: pg.Pool, query: string, limit: number, service?: string, usageLimit = 50): Promise<GraphqlResult> {
   const dot = query.lastIndexOf('.');
@@ -130,17 +140,32 @@ export async function searchGraphql(pool: pg.Pool, query: string, limit: number,
         ORDER BY service_name, file_path, line LIMIT $3`,
       [arg, service ?? null, usageLimit],
     );
-    if (!defs.length && !rowCount) continue;
+    // A resolver whose type is imported names the file (`type`) and constant (`op`) of the ref. Behind a re-export the file differs, so the constant alone decides.
+    const { rows: impl } = await pool.query(
+      `SELECT * FROM (
+         SELECT r.service_name, r.kind, r.name, r.file_path, r.line,
+                CASE WHEN r.op = '' OR r.kind = 'code_type' THEN r.parent
+                     ELSE COALESCE((SELECT t.name FROM codebase_graphql t
+                                     WHERE t.service_name = r.service_name AND t.kind = 'code_type' AND t.op = r.op
+                                     ORDER BY (t.file_path = r.type) DESC, t.file_path LIMIT 1), '') END AS parent
+           FROM codebase_graphql r
+          WHERE ${cond} AND r.kind IN ('code_type', 'resolver') AND ($2::text IS NULL OR r.service_name = $2)) x
+        WHERE $3::text IS NULL OR lower(parent) = lower($3)
+        ORDER BY (kind = 'code_type') DESC, service_name, parent, name, file_path, line LIMIT $4`,
+      [...base, limit],
+    );
+    if (!defs.length && !rowCount && !impl.length) continue;
     const typeDef = defs.find((d) => d.kind === 'type' && d.name.toLowerCase() === name.toLowerCase());
     const { rows: fields } = typeDef
       ? await pool.query(`SELECT name, type FROM codebase_graphql WHERE service_name = $1 AND kind IN ('field', 'enum_value') AND parent = $2 ORDER BY line LIMIT 200`, [typeDef.service_name, typeDef.name])
       : { rows: [] };
     return {
       definitions: defs.map((d) => ({ service: d.service_name, kind: d.kind, parent: d.parent, name: d.name, type: d.type, ...(d.description ? { description: d.description } : {}), path: d.file_path, line: d.line })),
+      implementedIn: impl.map((i) => ({ service: i.service_name, name: i.parent ? `${i.parent}.${i.name}` : i.name, path: i.file_path, line: i.line })),
       fields,
       usedIn: used.map((u) => ({ service: u.service_name, kind: u.kind, name: u.name, operation: u.op, ...(u.parent ? { fieldPath: u.parent } : {}), ...(u.type ? { type: u.type } : {}), path: u.file_path, line: u.line })),
       usedCount: used.length ? Number(used[0].total) : 0,
     };
   }
-  return { definitions: [], fields: [], usedIn: [], usedCount: 0 };
+  return { definitions: [], implementedIn: [], fields: [], usedIn: [], usedCount: 0 };
 }
