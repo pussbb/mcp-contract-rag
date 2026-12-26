@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+What to do when you upgrade: `docs/upgrading.md`.
+
 ### Added
 
 - Plugins can process data with a model (`llm()`, new `llm` config section), read the configured databases (`queryDatabase`) and keep their own tables (`migrations`, `store`). See `docs/plugins.md`.

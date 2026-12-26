@@ -46,7 +46,7 @@ yarn demo           # a few real tool calls against the test fixtures
 yarn typecheck && yarn test
 ```
 
-Docs: `docs/hooks.md`, `docs/plugins.md`, `docs/mcp-registration.md`, `docs/configuration.md`, `docs/architecture.md`, `docs/polyglot-spec.md`, `docs/concept.md`. Agent instructions: `AGENTS.md`.
+Docs: `docs/hooks.md`, `docs/plugins.md`, `docs/models.md`, `docs/enrich.md`, `docs/upgrading.md`, `docs/mcp-registration.md`, `docs/configuration.md`, `docs/architecture.md`, `docs/polyglot-spec.md`, `docs/concept.md`. Agent instructions: `AGENTS.md`.
 
 ---
 

@@ -74,7 +74,7 @@ Search depends on descriptions, and many exports have no doc comment. `contract-
 - A run can be stopped at any time. `--dry-run` shows how much there is to do, `--limit=N` does a part, `--clear` removes all of it. `index --reset` keeps the stored texts, so indexing again restores them; `--reset-all` deletes them.
 - Source code leaves the machine only with `enrich.allowRemote: true`.
 
-[`evaluation.md`](./evaluation.md) has the measurement behind it.
+Usage: [`enrich.md`](./enrich.md). [`evaluation.md`](./evaluation.md) has the measurement behind it.
 
 ### B. Local LLM triage and context compression
 
