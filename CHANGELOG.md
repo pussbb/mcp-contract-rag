@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Plugins can process data with a model (`llm()`, new `llm` config section), read the configured databases (`queryDatabase`) and keep their own tables (`migrations`, `store`). See `docs/plugins.md`.
+- Plugin templates `summarize-errors` (errors grouped by cause) and `unused-code` (unused exports also inside imported files, with history and a Markdown report): `contract-rag new-plugin <file> <template>`.
+
+### Changed
+
+- `new-plugin` adds the plugin to `contract-rag.yaml`.
+
 ## 0.3.0
 
 ### Breaking

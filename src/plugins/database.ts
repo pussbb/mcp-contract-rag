@@ -17,20 +17,35 @@ export const shortenCells = (row: Record<string, unknown>): Record<string, unkno
 
 const present = ({ rows, truncated }: ReadOnlyResult) => ({ rowCount: rows.length, ...(truncated ? { truncated } : {}), rows: rows.map(shortenCells) });
 
-/** `db_schema` and `db_query`: read-only access to the project's own PostgreSQL databases listed under `databases`. */
-export function databasePlugin(databases: Databases = config.databases): Plugin {
+/** The configured databases by name, with one pool each that connects on first use: a database that is down must not slow the server start. */
+export function openDatabases(databases: Databases = config.databases) {
   const pools = new Map<string, pg.Pool>();
-  const names = databases.map((d) => d.name) as [string, ...string[]];
-  const byName = (name: string) => databases.find((d) => d.name === name)!;
-  // Connects on first use: a database that is down must not slow the server start.
-  const poolOf = (name: string): pg.Pool => {
-    let pool = pools.get(name);
-    if (!pool) {
-      pool = createExternalPool(name, byName(name).url);
-      pools.set(name, pool);
-    }
-    return pool;
+  const byName = (name: string) => {
+    const db = databases.find((d) => d.name === name);
+    if (!db) throw new Error(`Unknown database "${name}". Configured: ${databases.map((d) => d.name).join(', ') || '(none)'}`);
+    return db;
   };
+  return {
+    databases,
+    byName,
+    poolOf(name: string): pg.Pool {
+      let pool = pools.get(name);
+      if (!pool) {
+        pool = createExternalPool(name, byName(name).url);
+        pools.set(name, pool);
+      }
+      return pool;
+    },
+    close: async (): Promise<void> => void (await Promise.all([...pools.values()].map((p) => p.end()))),
+  };
+}
+
+export type OpenDatabases = ReturnType<typeof openDatabases>;
+
+/** `db_schema` and `db_query`: read-only access to the project's own PostgreSQL databases listed under `databases`. Closes `open`. */
+export function databasePlugin(open: OpenDatabases = openDatabases()): Plugin {
+  const { databases, byName, poolOf } = open;
+  const names = databases.map((d) => d.name) as [string, ...string[]];
   const database = z.enum(names).default(names[0]).describe('Configured database');
   const saved = databases.flatMap((d) => d.queries.map((q) => `${d.name}/${q.name}(${q.params.join(', ')})${q.description ? `: ${q.description}` : ''}`));
   const adhoc = databases.filter((d) => d.allowSql).map((d) => d.name);
@@ -82,6 +97,6 @@ export function databasePlugin(databases: Databases = config.databases): Plugin 
         },
       },
     ],
-    close: async () => void (await Promise.all([...pools.values()].map((p) => p.end()))),
+    close: open.close,
   };
 }

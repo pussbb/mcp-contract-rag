@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { findConfigFile, loadConfig } from '../src/config.js';
 import { HOOKS, installHooks } from '../src/hooks/install.js';
-import { redact, setConfigValue } from '../src/setup/config-cli.js';
+import { redact, registerPlugin, setConfigValue } from '../src/setup/config-cli.js';
 import { addCommand, configText, detectServices, registerServer, schemaName } from '../src/setup/init.js';
 import { detectLauncher } from '../src/setup/launcher.js';
 import { version } from '../src/version.js';
@@ -132,6 +132,20 @@ test('config set writes the ignored local file, keeps comments and undoes bad va
   assert.match(readFileSync(main, 'utf8'), /^# team/);
 });
 
+test('registerPlugin adds a plugin once and keeps comments and other plugins', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'crag-register-'));
+  const main = path.join(root, 'contract-rag.yaml');
+  writeFileSync(main, '# team\nsearch: { tier1Limit: 5 } # keep\n');
+  registerPlugin(main, path.join(root, 'rag-plugins', 'a.mjs'));
+  registerPlugin(main, path.join(root, 'rag-plugins', 'b.mjs'));
+  registerPlugin(main, path.join(root, 'rag-plugins', 'a.mjs'));
+  const text = readFileSync(main, 'utf8');
+  assert.match(text, /^# team/);
+  assert.match(text, /# keep/);
+  assert.deepEqual(text.match(/path: .*/g), ['path: ./rag-plugins/a.mjs', 'path: ./rag-plugins/b.mjs']);
+  rmSync(root, { recursive: true, force: true });
+});
+
 test('config output hides passwords and keys', () => {
   assert.deepEqual(redact({ url: 'postgres://me:hunter2@db/x', apiKey: 'sk-1', maxTokens: 5, plain: 'a:b@c' }), {
     url: 'postgres://me:***@db/x', apiKey: '***', maxTokens: 5, plain: 'a:b@c',
@@ -142,7 +156,7 @@ test('the npm package holds what the CLI needs and nothing private', () => {
   const out = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts', '--offline'], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   const parsed = JSON.parse(out);
   const files: string[] = (Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0] as typeof parsed).files.map((f: { path: string }) => f.path);
-  for (const f of ['database/schema.sql', 'docker-compose.yml', 'templates/skill/SKILL.md', 'templates/plugin/example.mjs', 'src/parser/python/extract.py', 'src/parser/dotnet/Extractor/Extractor.csproj']) {
+  for (const f of ['database/schema.sql', 'docker-compose.yml', 'templates/skill/SKILL.md', 'templates/plugin/example.mjs', 'templates/plugin/summarize-errors.mjs', 'templates/plugin/unused-code.mjs', 'src/parser/python/extract.py', 'src/parser/dotnet/Extractor/Extractor.csproj']) {
     assert.ok(files.includes(f), `missing ${f}`);
   }
   assert.deepEqual(files.filter((f) => /(^|\/)(contract-rag.*\.yaml|_?\.mcp\.json|\.env.*|obj|bin|out|test|\.agents|\.claude)(\/|$)/.test(f)), []);

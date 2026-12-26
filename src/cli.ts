@@ -22,7 +22,8 @@ const HELP = `contract-rag <command>
                                  sync the index now; --watch keeps it current until Ctrl-C
   check [name...]                run the configured checks (tests, lint, ...) and store the results for check_results
   plugins                        load the configured plugins and list their tools
-  new-plugin <file.mjs>          write an example plugin
+  new-plugin <file.mjs> [example|summarize-errors|unused-code]
+                                 write a plugin to start from
   usage                          show recorded tool calls
   dead-code [--service=S] [--max-usage=N] [--limit=L]
                                  find potentially dead/unused exports
@@ -60,7 +61,7 @@ switch (command) {
     await (await import('./plugins/cli.js')).listPluginsCli();
     break;
   case 'new-plugin':
-    (await import('./plugins/cli.js')).newPluginCli(args[0]);
+    (await import('./plugins/cli.js')).newPluginCli(args[0], args[1]);
     break;
   case 'usage':
     await import('./usage-cli.js');

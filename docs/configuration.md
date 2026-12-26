@@ -44,6 +44,9 @@ triage:
   timeoutMs: 20000
 ```
 | `triage.cooldownMs` | `60000` | after a failed local-model call, skip the model for this long and return the ranked rows (0 disables); avoids waiting for `timeoutMs` on every call while LM Studio is down |
+| `llm.provider` / `url` / `model` / `apiKey` | the ones in `triage` | model behind `llm()` in plugins ([`plugins.md`](./plugins.md)); used even when `triage.enabled` is off. Analysis usually needs a larger model than triage. Triage's url and key are not reused for another provider, nor its key for another `url`; `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` still apply. **A hosted provider receives whatever the plugin passes in** |
+| `llm.temperature` | `triage.temperature` (openai), not sent (anthropic) | current Claude models reject any value but their default |
+| `llm.timeoutMs` / `maxInputChars` / `maxOutputTokens` | `50000` / `60000` / `8192` | request timeout (many MCP clients give up after 60 s) / longer input is an error / output limit including thinking, anthropic only |
 | `embeddings.enabled` | `false` | Semantic search over exports with pgvector, see [`architecture.md`](./architecture.md). Needs the `vector` extension (`pgvector/pgvector:pg18`, what `docker-compose.yml` uses). `yarn index` embeds every export without a vector; searches that cannot reach the endpoint fall back to keywords |
 | `embeddings.url` / `model` / `apiKey` | `http://localhost:1234/v1`, `text-embedding-nomic-embed-text-v2-moe`, none | OpenAI-compatible `/embeddings` endpoint (LM Studio, Ollama, OpenAI, ...) and the model id it lists. A key falls back to `OPENAI_API_KEY`; a local server needs none. **A hosted endpoint receives the name, description and signature of every export** |
 | `embeddings.dimensions` | `768` | vector size of the model; a reply of another size is an error. Changing it, the model or `documentPrefix` re-embeds everything |

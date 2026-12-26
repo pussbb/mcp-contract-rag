@@ -60,6 +60,22 @@ const schema = z.object({
     /** Max contracts kept after triage. */
     keep: int.default(3),
   }).prefault({}),
+  /** The model behind `llm()` in plugins. Provider, url, model and key default to the ones in `triage`; `triage.enabled` does not matter. */
+  llm: z.object({
+    provider: z.enum(['openai', 'anthropic']).optional(),
+    url: z.string().optional(),
+    model: z.string().optional(),
+    /** Falls back to `triage.apiKey` for the same url, then to OPENAI_API_KEY / ANTHROPIC_API_KEY. */
+    apiKey: z.string().optional(),
+    /** Unset: `triage.temperature` for openai, left out for anthropic (current Claude models reject it). */
+    temperature: z.number().min(0).max(2).nullable().optional(),
+    /** Below the 60 s after which many MCP clients give up on a tool call. */
+    timeoutMs: int.default(50000),
+    /** Longer input is an error, never cut silently. */
+    maxInputChars: int.default(60000),
+    /** anthropic only: includes the model's thinking. */
+    maxOutputTokens: int.default(8192),
+  }).prefault({}),
   embeddings: z.object({
     /** Semantic search over exports with pgvector: off by default. Needs the `vector` extension (docker image pgvector/pgvector:pg18) and an OpenAI-compatible `/embeddings` endpoint. */
     enabled: bool.default(false),
