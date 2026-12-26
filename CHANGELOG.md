@@ -6,6 +6,7 @@
 
 - Plugins can process data with a model (`llm()`, new `llm` config section), read the configured databases (`queryDatabase`) and keep their own tables (`migrations`, `store`). See `docs/plugins.md`.
 - Plugin templates `summarize-errors` (errors grouped by cause) and `unused-code` (unused exports also inside imported files, with history and a Markdown report): `contract-rag new-plugin <file> <template>`.
+- `plugins[].enabled`, `contract-rag plugins enable|disable <name>`, and `contract-rag plugins remove <name>`, which also deletes the plugin's tables.
 - `contract-rag models [text] [--url=...]` lists and searches the models of a provider.
 - Models that reject JSON schema output work for triage and `llm()`: they get the schema in the prompt. A configured `url` may end in `/models` or another endpoint.
 

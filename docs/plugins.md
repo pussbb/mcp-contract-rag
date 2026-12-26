@@ -142,7 +142,23 @@ export default ({ z, store }) => ({
 - Migrations run before the first `store.query`, each once and in order, in one transaction: if one fails, none is applied. `plugin_migrations` records them.
 - Append new migrations. Editing or removing one that was applied is an error.
 - Each `store.query` is its own transaction. To change several tables at once, use one statement with `WITH`, as `unused-code` does.
-- To remove the data of a plugin: `DROP SCHEMA <database.schema>_plugin_<name> CASCADE`.
+- `contract-rag plugins remove <name>` deletes the tables, see below.
+
+### Turn a plugin off, or remove it
+
+```yaml
+plugins:
+  - path: ./rag-plugins/unused-code.mjs
+    enabled: false                  # default true
+```
+
+| Command | Module | Its tables |
+|---|---|---|
+| `contract-rag plugins` | lists plugins with their tools, disabled ones as `off` | lists them with row counts |
+| `contract-rag plugins disable <name>` / `enable <name>` | not loaded: agents no longer see its tools | kept |
+| `contract-rag plugins remove <name> --yes` | taken out of the YAML file; the module file stays | **deleted** |
+
+`<name>` is the plugin's name, its path or its file name. Without `--yes`, `remove` only shows what it would delete. Deleting the entry from the YAML by hand does not touch the database, because another config may share it; `contract-rag plugins` still lists such tables and `remove <name>` deletes them. Restart the MCP server after each change. `checks` and `databases` are on when they have entries.
 
 ### `unused-code`
 

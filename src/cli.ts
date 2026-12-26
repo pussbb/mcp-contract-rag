@@ -21,7 +21,9 @@ const HELP = `contract-rag <command>
   index [--service=N] [--root=P] [--watch]
                                  sync the index now; --watch keeps it current until Ctrl-C
   check [name...]                run the configured checks (tests, lint, ...) and store the results for check_results
-  plugins                        load the configured plugins and list their tools
+  plugins                        load the configured plugins and list their tools and tables
+  plugins enable|disable <name>  turn a plugin on or off; its tables stay
+  plugins remove <name> [--yes]  take a plugin out of contract-rag.yaml and delete its tables
   models [text] [--url=U] [--provider=openai|anthropic]
                                  list the models of the configured (or given) provider, to choose llm.model or triage.model
   new-plugin <file.mjs> [example|summarize-errors|unused-code]
@@ -60,7 +62,7 @@ switch (command) {
     await (await import('./plugins/cli.js')).runCheckCli(args);
     break;
   case 'plugins':
-    await (await import('./plugins/cli.js')).listPluginsCli();
+    await (await import('./plugins/cli.js')).runPluginsCli(args);
     break;
   case 'models':
     await (await import('./llm/models-cli.js')).runModelsCli(args);

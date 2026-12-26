@@ -302,6 +302,8 @@ const schema = z.object({
   /** Modules with your own tools, paths relative to the config file. They run inside the server: list only code you trust. */
   plugins: z.array(z.object({
     path: z.string().min(1),
+    /** `false`: not loaded, its tools are gone and its tables stay. */
+    enabled: bool.default(true),
     /** Passed to the plugin as `options`. */
     options: z.record(z.string(), z.unknown()).default({}),
   })).default([]),
