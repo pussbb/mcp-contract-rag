@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type pg from 'pg';
+import pg from 'pg';
 import { config } from '../config.js';
 import { inTransaction } from './transaction.js';
 
@@ -82,4 +82,38 @@ export function deferredPluginStore(pool: pg.Pool): { store: PluginStore; attach
       if (migrations?.length) target = openPluginStore(pool, plugin, migrations);
     },
   };
+}
+
+export interface PluginTables {
+  schema: string;
+  tables: { name: string; rows: number }[];
+}
+
+/** The tables that plugins keep next to this index, also those of plugins that are no longer configured. */
+export async function pluginTables(pool: pg.Pool, base: string = config.database.schema): Promise<PluginTables[]> {
+  const { rows: schemas } = await pool.query<{ schema: string }>(
+    `SELECT table_schema AS schema FROM information_schema.tables
+      WHERE table_name = 'plugin_migrations' AND starts_with(table_schema, $1) ORDER BY 1`,
+    [`${base}_plugin_`],
+  );
+  const found: PluginTables[] = [];
+  for (const { schema } of schemas) {
+    const { rows } = await pool.query<{ name: string }>(
+      `SELECT table_name AS name FROM information_schema.tables WHERE table_schema = $1 AND table_type = 'BASE TABLE' AND table_name <> 'plugin_migrations' ORDER BY 1`,
+      [schema],
+    );
+    const tables = [];
+    for (const { name } of rows) {
+      const { rows: [count] } = await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${pg.escapeIdentifier(schema)}.${pg.escapeIdentifier(name)}`);
+      tables.push({ name, rows: count!.n });
+    }
+    found.push({ schema, tables });
+  }
+  return found;
+}
+
+/** Deletes the schema of one plugin with everything in it. Refuses a schema that no plugin store created. */
+export async function dropPluginSchema(pool: pg.Pool, schema: string): Promise<void> {
+  if (!(await pluginTables(pool)).some((p) => p.schema === schema)) throw new Error(`${schema} is not the schema of a plugin`);
+  await pool.query(`DROP SCHEMA ${pg.escapeIdentifier(schema)} CASCADE`);
 }

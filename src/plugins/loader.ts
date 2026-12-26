@@ -3,12 +3,12 @@ import { pathToFileURL } from 'node:url';
 import type pg from 'pg';
 import { z } from 'zod';
 import { config } from '../config.js';
-import { deferredPluginStore, pluginSchema, readOnlyQuery } from '../db/index.js';
+import { deferredPluginStore, pluginSchema, readOnlyQuery, type PluginStore } from '../db/index.js';
 import { askLlm } from '../llm/index.js';
 import { logError } from '../log.js';
 import { BUILTIN_TOOLS } from '../server/tool-names.js';
 import { checksPlugin } from './checks.js';
-import { databasePlugin, openDatabases } from './database.js';
+import { databasePlugin, openDatabases, type OpenDatabases } from './database.js';
 import type { Plugin, PluginApi, PluginFactory } from './types.js';
 
 const QUERY_LIMITS = { maxRows: 1000, timeoutMs: 10_000 };
@@ -42,6 +42,19 @@ async function loadModule(file: string, api: PluginApi): Promise<unknown> {
   return mod.default(api);
 }
 
+/** What one configured plugin gets to work with. */
+const pluginApi = (pool: pg.Pool, entry: (typeof config.plugins)[number], open: OpenDatabases, store: PluginStore): PluginApi => ({
+  z,
+  options: entry.options,
+  baseDir: config.baseDir,
+  services: config.services.map(({ name, root }) => ({ name, root })),
+  query: (sql, params = []) => readOnlyQuery(pool, sql, params, QUERY_LIMITS),
+  queryDatabase: async (name, sql, params = []) => readOnlyQuery(open.poolOf(name), sql, params, { maxRows: QUERY_LIMITS.maxRows, timeoutMs: open.byName(name).timeoutMs }),
+  store,
+  llm: (request) => askLlm(request),
+  log: (message) => console.error(`[contract-rag plugin ${entry.path}] ${message}`),
+});
+
 /**
  * Loads the built-in plugins that are configured (`checks`, `databases`), then the modules in `plugins`.
  * A plugin that fails to load is logged and left out: it never stops the server.
@@ -70,21 +83,30 @@ export async function loadPlugins(pool: pg.Pool, onError: (file: string, err: un
   const open = openDatabases(); // shared with the plugins below; the databases plugin closes it
   if (config.databases.length) await add('databases', () => databasePlugin(open));
   for (const entry of config.plugins) {
+    if (!entry.enabled) continue;
     const { store, attach } = deferredPluginStore(pool);
     await add(entry.path, () =>
-      loadModule(path.resolve(config.baseDir, entry.path), {
-        z,
-        options: entry.options,
-        baseDir: config.baseDir,
-        services: config.services.map(({ name, root }) => ({ name, root })),
-        query: (sql, params = []) => readOnlyQuery(pool, sql, params, QUERY_LIMITS),
-        queryDatabase: async (name, sql, params = []) => readOnlyQuery(open.poolOf(name), sql, params, { maxRows: QUERY_LIMITS.maxRows, timeoutMs: open.byName(name).timeoutMs }),
-        store,
-        llm: (request) => askLlm(request),
-        log: (message) => console.error(`[contract-rag plugin ${entry.path}] ${message}`),
-      }), (plugin) => attach(plugin.name, plugin.migrations));
+      loadModule(path.resolve(config.baseDir, entry.path), pluginApi(pool, entry, open, store)), (plugin) => attach(plugin.name, plugin.migrations));
   }
   return plugins;
+}
+
+/** The name of each entry in `plugins`, also of disabled ones; null where the module does not load. */
+export async function pluginNames(pool: pg.Pool): Promise<(string | null)[]> {
+  const open = openDatabases();
+  try {
+    return await Promise.all(config.plugins.map(async (entry) => {
+      try {
+        const plugin = validatePlugin(await loadModule(path.resolve(config.baseDir, entry.path), pluginApi(pool, entry, open, deferredPluginStore(pool).store)), new Set());
+        await plugin.close?.();
+        return plugin.name;
+      } catch {
+        return null;
+      }
+    }));
+  } finally {
+    await open.close();
+  }
 }
 
 /** Closes every plugin; a failing one is logged. */
