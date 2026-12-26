@@ -1,0 +1,62 @@
+input AddBookInput {
+  copies: Int = 1
+
+  """13 digits, no dashes."""
+  isbn: String!
+  title: String!
+}
+
+"""A title in the catalogue."""
+type Book {
+  """Copies that are not lent right now."""
+  availableCopies: Int!
+
+  """Copies the library owns."""
+  copies: Int!
+  id: ID!
+  isbn: String!
+  title: String!
+}
+
+"""ISO 8601 date and time in UTC."""
+scalar DateTime
+
+type Loan {
+  book: Book!
+  dueAt: DateTime!
+  id: ID!
+
+  """Null while the book is lent."""
+  returnedAt: DateTime
+}
+
+type Member {
+  displayName: String!
+  id: ID!
+  role: MemberRole!
+}
+
+enum MemberRole {
+  librarian
+  reader
+}
+
+type Mutation {
+  """Adds a title. Librarians only."""
+  addBook(input: AddBookInput!): Book!
+
+  """
+  Borrows a copy for the signed-in member. Fails with NO_COPIES_LEFT or LOAN_LIMIT.
+  """
+  borrowBook(bookId: ID!): Loan!
+  returnBook(loanId: ID!): Loan!
+}
+
+type Query {
+  """The catalogue by title, optionally only titles that contain `search`."""
+  books(limit: Int! = 20, offset: Int! = 0, search: String): [Book!]!
+
+  """The signed-in member, null for anonymous requests."""
+  me: Member
+  myLoans: [Loan!]!
+}

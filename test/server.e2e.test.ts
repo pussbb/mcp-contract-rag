@@ -73,8 +73,10 @@ services:
   - { name: i18n-fixture, root: ${i18nDir} }
   - { name: gql-fixture, root: ${gqlDir} }
   - { name: api-fixture, root: ${apiDir} }
+  - { name: fastapi-fixture, root: ${path.join(repo, 'test/fixtures/fastapi-app')} }
   - { name: flask-fixture, root: ${path.join(repo, 'test/fixtures/flask-app')} }
   - { name: django-fixture, root: ${path.join(repo, 'test/fixtures/django-app')} }
+  - { name: node-fixture, root: ${path.join(repo, 'test/fixtures/node-graphql-app')} }
 `);
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
   execFileSync('yarn', ['--silent', 'index'], { cwd: repo, env, stdio: 'ignore' });
@@ -189,7 +191,7 @@ test('index --watch picks up a new file without a tool call', opts, async () => 
 test('list_services reports file and export counts per service', opts, async () => {
   const r = await call('list_services', {});
   const names = r.map((s: { service: string }) => s.service);
-  assert.deepEqual(names, ['api-fixture', 'cs-fixture', 'django-fixture', 'docs-fixture', 'flask-fixture', 'gql-fixture', 'i18n-fixture', 'live-fixture', 'py-fixture']);
+  assert.deepEqual(names, ['api-fixture', 'cs-fixture', 'django-fixture', 'docs-fixture', 'fastapi-fixture', 'flask-fixture', 'gql-fixture', 'i18n-fixture', 'live-fixture', 'node-fixture', 'py-fixture']);
   assert.ok(r.every((s: { files: number; exports: number }) => s.files > 0 && s.exports > 0));
 });
 
@@ -444,6 +446,36 @@ test('find_graphql returns the schema definition and the operations selecting a 
   assert.ok(v.usedIn.some((u: { kind: string; type: string }) => u.kind === 'variable' && u.type === 'Int'));
   const t = await call('find_graphql', { name: 'Market' });
   assert.deepEqual(t.fields.map((f: { name: string }) => f.name), ['resultingMarketId', 'title']);
+});
+
+test('the Node.js GraphQL demo project is indexed: symbols, importers, unused exports and schema', opts, async () => {
+  const service = 'node-fixture';
+  const borrow = (await call('find_symbol', { name: 'borrowBook', service }))[0];
+  assert.equal(borrow.path, 'src/loans/service.ts');
+  assert.match(borrow.signature, /rules: LoanRules, memberId: number, bookId: number\): Promise<Loan>/);
+
+  const importers = await call('get_imports', { path: 'src/errors.ts', service });
+  assert.match(JSON.stringify(importers), /src\/loans\/service\.ts/);
+  assert.match(JSON.stringify(importers), /src\/plugins\/graphql\.ts/);
+
+  const gql = await call('find_graphql', { name: 'availableCopies', service });
+  assert.deepEqual(gql.definitions.map((d: { parent: string; type: string; path: string }) => [d.parent, d.type, d.path]), [['Book', 'Int!', 'schema.graphql']]);
+  assert.equal((await call('find_graphql', { name: 'borrowBook', service })).definitions[0].type, '(bookId: ID!): Loan!');
+
+  const dead = await call('find_dead_code', { maxUsage: 0, service });
+  // Usage counts per file: the unused `extendLoan` shares one with functions that are imported, so it is not listed.
+  assert.deepEqual(dead.map((d: { path: string }) => d.path).sort(), ['drizzle.config.ts', 'vitest.config.ts']);
+  const files = (await call('find_file', { service })).map((f: { path: string }) => f.path);
+  assert.ok(files.includes('src/graphql/types/loan.ts'));
+  assert.ok(!files.includes('test/app.test.ts'));
+});
+
+test('find_endpoint serves the indexed FastAPI demo project', opts, async () => {
+  const r = await call('find_endpoint', { query: 'POST /api/v1/items/', service: 'fastapi-fixture' });
+  assert.equal(r.endpoints[0].handler, 'create_item');
+  assert.deepEqual(r.endpoints[0].requestModel.fields.map((f: { name: string }) => f.name), ['price', 'tags', 'note']);
+  const lost = await call('find_endpoint', { query: '/orphan/lost', service: 'fastapi-fixture' });
+  assert.equal(lost.endpoints[0].mounted, false);
 });
 
 test('find_endpoint covers Flask and Django', opts, async () => {
