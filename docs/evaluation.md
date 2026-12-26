@@ -14,3 +14,16 @@ python .agents/skills/mcp-builder/scripts/evaluation.py -t stdio -c yarn -a --si
 Add pairs for your own codebase to a copy of the file; answers must be single, checkable strings.
 
 `contract-rag usage` also shows `hook:nudge` (grep hints shown) next to the index tools, with total response bytes per tool.
+
+# Trial: generated descriptions
+
+`scripts/describe-trial.ts` measures whether descriptions written by a local model improve search for exports without a doc comment. It works on a throwaway index and compares the rank of a known answer before and after. The usage is at the top of the script.
+
+Result of December 2026, `google/gemma-3-4b`, two real projects (TypeScript and Python), 1006 exports of which 200 undocumented, keyword plus semantic search without triage:
+
+| Answer is | Questions | In the top 3 | In the top 12 |
+|---|---|---|---|
+| an undocumented export | 45 | 8 → 19 | 14 → 27 |
+| a documented export (control) | 16 | 8 → 7 | 11 → 11 |
+
+Limits: the questions were written by the author of the trial from the source, before any description existed. The index was smaller than a full one, where more exports compete. Nothing is generated during a normal sync yet.
