@@ -244,7 +244,7 @@ CREATE INDEX IF NOT EXISTS idx_graphql_name ON codebase_graphql (service_name, l
 CREATE INDEX IF NOT EXISTS idx_graphql_name_trgm ON codebase_graphql USING gin (name gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_graphql_file ON codebase_graphql (service_name, file_path);
 
--- FastAPI endpoints. `codebase_api_facts` keeps the routers, includes, routes and models of each Python file, so the
+-- FastAPI, Flask and Django endpoints. `codebase_api_facts` keeps the routers, includes, routes and models of each Python file, so the
 -- full paths (prefixes of routers included in routers in other files) can be recomputed when one file changes.
 -- `codebase_api_endpoints` and `codebase_api_models` are derived from the facts and replaced as a whole per service.
 CREATE TABLE IF NOT EXISTS codebase_api_facts (

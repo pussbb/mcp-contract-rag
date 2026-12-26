@@ -73,6 +73,8 @@ services:
   - { name: i18n-fixture, root: ${i18nDir} }
   - { name: gql-fixture, root: ${gqlDir} }
   - { name: api-fixture, root: ${apiDir} }
+  - { name: flask-fixture, root: ${path.join(repo, 'test/fixtures/flask-app')} }
+  - { name: django-fixture, root: ${path.join(repo, 'test/fixtures/django-app')} }
 `);
   const env = { ...process.env, CONTRACT_RAG_CONFIG: configFile } as Record<string, string>;
   execFileSync('yarn', ['--silent', 'index'], { cwd: repo, env, stdio: 'ignore' });
@@ -187,7 +189,7 @@ test('index --watch picks up a new file without a tool call', opts, async () => 
 test('list_services reports file and export counts per service', opts, async () => {
   const r = await call('list_services', {});
   const names = r.map((s: { service: string }) => s.service);
-  assert.deepEqual(names, ['api-fixture', 'cs-fixture', 'docs-fixture', 'gql-fixture', 'i18n-fixture', 'live-fixture', 'py-fixture']);
+  assert.deepEqual(names, ['api-fixture', 'cs-fixture', 'django-fixture', 'docs-fixture', 'flask-fixture', 'gql-fixture', 'i18n-fixture', 'live-fixture', 'py-fixture']);
   assert.ok(r.every((s: { files: number; exports: number }) => s.files > 0 && s.exports > 0));
 });
 
@@ -442,6 +444,15 @@ test('find_graphql returns the schema definition and the operations selecting a 
   assert.ok(v.usedIn.some((u: { kind: string; type: string }) => u.kind === 'variable' && u.type === 'Int'));
   const t = await call('find_graphql', { name: 'Market' });
   assert.deepEqual(t.fields.map((f: { name: string }) => f.name), ['resultingMarketId', 'title']);
+});
+
+test('find_endpoint covers Flask and Django', opts, async () => {
+  const flask = await call('find_endpoint', { query: '/auth/users/<int:user_id>', service: 'flask-fixture' });
+  assert.deepEqual(flask.endpoints.map((e: any) => [e.method, e.route, e.handler]), [['GET', '/auth/users/{user_id}', 'user']]);
+  const any = await call('find_endpoint', { query: 'POST /{page_slug}-{page_id}/history/', service: 'django-fixture' });
+  assert.deepEqual(any.endpoints.map((e: any) => [e.method, e.handler]), [['ANY', 'history']]);
+  const create = await call('find_endpoint', { query: 'POST /api/v1/posts/', service: 'django-fixture' });
+  assert.equal(create.endpoints[0].requestModel.name, 'PostSerializer');
 });
 
 test('find_endpoint resolves the full path, parameters and request model', opts, async () => {

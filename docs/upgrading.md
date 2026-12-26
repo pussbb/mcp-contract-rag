@@ -5,7 +5,7 @@ What the unreleased version adds and what it changes for an existing setup. The 
 ## Steps
 
 1. Update, and run `yarn build` if you work from a checkout.
-2. Restart the MCP server. It upgrades the index from schema version 13 to 14 by itself and rebuilds the full-text search column once. Nothing has to be indexed again.
+2. Restart the MCP server. It upgrades the index from schema version 13 to 14 by itself and rebuilds the full-text search column once. The next sync reads all Python files once more, for the Flask and Django endpoints; nothing else has to be indexed again.
 3. Update every checkout and installation that uses the same database and schema. An older one still works, but drops generated descriptions from the files it indexes again.
 
 No setting has to change. New sections (`llm`, `enrich`, `plugins[].enabled`) have defaults.
@@ -21,6 +21,7 @@ No setting has to change. New sections (`llm`, `enrich`, `plugins[].enabled`) ha
 | Turn plugins off, remove them with their tables | `contract-rag plugins disable` or `remove` | [`plugins.md`](./plugins.md) |
 | Descriptions for undocumented exports | `contract-rag enrich --dry-run` | [`enrich.md`](./enrich.md) |
 | Search the models of a provider | `contract-rag models [text]` | [`models.md`](./models.md) |
+| `find_endpoint` for Flask and Django | | [`architecture.md`](./architecture.md) |
 | Models without JSON schema output work | | [`models.md`](./models.md) |
 
 ## What behaves differently

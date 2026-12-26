@@ -11,6 +11,7 @@ What to do when you upgrade: `docs/upgrading.md`.
 - `contract-rag enrich`: the configured model describes exports without a doc comment, so that search finds them. Local models only unless `enrich.allowRemote` is set. Results show the text as `generatedDescription`. Schema version 14, applied automatically; it rebuilds the search index once.
 - `plugins[].enabled`, `contract-rag plugins enable|disable <name>`, and `contract-rag plugins remove <name>`, which also deletes the plugin's tables.
 - `contract-rag models [text] [--url=...]` lists and searches the models of a provider.
+- `find_endpoint` covers Flask (blueprints, class-based views, Flask-RESTful) and Django (URLconfs, class-based views, REST framework routers and serializers), next to FastAPI. Python files are read again once on the next sync.
 - Models that reject JSON schema output work for triage and `llm()`: they get the schema in the prompt. A configured `url` may end in `/models` or another endpoint.
 
 ### Changed

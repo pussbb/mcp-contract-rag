@@ -272,7 +272,7 @@ const schema = z.object({
     maxFileBytes: int.default(5_000_000),
   }).prefault({}),
   api: z.object({
-    /** Index FastAPI endpoints (routes, parameters, request/response models) from Python source, for `find_endpoint`. */
+    /** Index FastAPI, Flask and Django endpoints (routes, parameters, request/response models) from Python source, for `find_endpoint`. */
     enabled: bool.default(true),
   }).prefault({}),
   /** Commands the agent may run by name (tests, lint, build) through `run_check`; results are stored for `check_results`. */

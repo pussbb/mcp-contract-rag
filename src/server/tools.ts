@@ -322,7 +322,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       title: 'Find an HTTP endpoint',
       annotations: READ_ONLY,
       description:
-        'Use INSTEAD of grepping route decorators or /openapi.json for a FastAPI endpoint. `query` is a route or part of it (`/v3/admin/customers`, `customers/{id}`, optionally with a method: `POST /v3/admin/customers`), a handler name, text from its summary/description/tag, a parameter name (`authtoken`) or a request-model field. Returns method, full path (router prefixes resolved across files), summary, description, tags, deprecated, handler file:line, parameters (query/path/header/body, with descriptions), `dependencies` (auth), and the request and response models with their fields. Handlers that read parameters by hand show them in `extra`.',
+        'Use INSTEAD of grepping route decorators, urls.py or /openapi.json for a FastAPI, Flask or Django (REST framework) endpoint. `query` is a route or part of it (`/v3/admin/customers`, `customers/{id}`, optionally with a method: `POST /v3/admin/customers`), a handler name, text from its summary/description/tag, a parameter name (`authtoken`) or a request-model field. Returns method, full path (router, blueprint and `include()` prefixes resolved across files; parameters as `{id}`; method `ANY` when a Django view does not limit it), summary, description, tags, deprecated, handler file:line, parameters (query/path/header/body, with descriptions), `dependencies` (auth), and the request and response models with their fields. Handlers that read parameters by hand show them in `extra`.',
       inputSchema: z.object({
         query: text().min(2).describe('Route, handler name, text or parameter name, e.g. "/v3/admin/customers", "POST /v2/login", "authtoken"'),
         service: text().optional().describe(`Limit to one indexed service: ${SERVICE_HINT}`),
@@ -332,7 +332,7 @@ export function registerTools(server: McpServer, pool: pg.Pool): void {
       const bad = await unknownServiceError(pool, service);
       if (bad) return bad;
       const { hits, total } = await searchEndpoints(pool, query, 15, service);
-      const hint = hits.length ? (total > hits.length ? `${total} endpoints match; the first ${hits.length} are shown. Narrow the query with a longer route or a method.` : undefined) : 'No endpoint matches. Endpoints are read from FastAPI route decorators in Python files; other frameworks are not indexed.';
+      const hint = hits.length ? (total > hits.length ? `${total} endpoints match; the first ${hits.length} are shown. Narrow the query with a longer route or a method.` : undefined) : 'No endpoint matches. Endpoints are read from FastAPI, Flask and Django (REST framework) source in Python files; other frameworks are not indexed.';
       return reply({ query, endpoints: hits, hint });
     },
   );

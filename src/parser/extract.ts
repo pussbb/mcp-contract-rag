@@ -29,7 +29,7 @@ export interface Analysis {
   defaultExport?: string;
   /** C# only: namespaces imported with `global using`, visible to every file. */
   globalImports?: string[];
-  /** Python only: FastAPI routers, routes and models of the file. */
+  /** Python only: FastAPI, Flask and Django routers, routes, views and models of the file. */
   api?: ApiFacts;
 }
 

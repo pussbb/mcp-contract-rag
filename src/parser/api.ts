@@ -1,4 +1,5 @@
-/** HTTP API facts from FastAPI source: one file's facts come from the Python extractor, endpoints are resolved across files here. */
+/** HTTP API facts from FastAPI, Flask and Django source: one file's facts come from the Python extractor, endpoints are resolved across files here. */
+import { joinFlask, libraryMethods, mergeParams, parseUrl, resolveView, viewsetRoutes, type Located, type ResolvedView, type UrlPart } from './web-views.js';
 
 export interface ApiParamFact {
   name: string;
@@ -27,7 +28,57 @@ export interface ApiRouteFact {
   status_code: string | null;
   /** Source text of `openapi_extra=...`: documents parameters the handler reads by hand. */
   extra: string | null;
+  /** Set for `@x.route(...)`: the file imports Flask, so a router that cannot be resolved is taken for the app. */
+  flask?: boolean;
+  /** Flask only: values the handler reads from `request`, and its other decorators. */
+  reads?: ApiReadFact[];
+  guards?: string[];
 }
+
+export interface ApiReadFact {
+  name: string;
+  kind: string;
+  type: string | null;
+  required: boolean;
+}
+
+export interface ViewHandlerFact {
+  line: number;
+  description: string | null;
+  params: ApiReadFact[];
+  dependencies: string[];
+}
+
+/** A function view, or a class-based view, viewset or Flask-RESTful resource (`cls`; only those have the optional keys). */
+export interface ApiViewFact extends ViewHandlerFact {
+  name: string;
+  cls: boolean;
+  methods: string[] | null;
+  bases?: string[];
+  handlers?: Record<string, ViewHandlerFact>;
+  actions: (ViewHandlerFact & { name: string; detail: boolean; methods: string[]; url_path: string; serializer: string | null; permissions: string[] | null })[];
+  http_method_names?: string[] | null;
+  permissions?: string[] | null;
+  serializer?: string | null;
+  lookup?: string | null;
+}
+
+/** A URL bound to a view elsewhere: Django `path()`, Flask `add_url_rule()` and `add_resource()`. */
+export interface ApiViewRouteFact {
+  owner: string;
+  path: string;
+  view: string;
+  /** `as_view({'get': 'list'})` of a DRF viewset, by upper-case method. */
+  actions: Record<string, string> | null;
+  dependencies: string[];
+  methods: string[] | null;
+  line: number;
+  kind: 'flask' | 'django';
+  regex?: boolean;
+}
+
+/** Absent for FastAPI. `django` is a list of URL patterns, named after its variable; `drf` a REST framework router. */
+export type RouterKind = 'flask' | 'django' | 'drf';
 
 export interface ApiModelFact {
   name: string;
@@ -39,11 +90,18 @@ export interface ApiModelFact {
 
 export interface ApiFacts {
   aliases: Record<string, { module: string; name?: string }>;
-  routers: { var: string; app: boolean; prefix: string; tags: string[]; deprecated: boolean; line: number }[];
-  includes: { owner: string; target: string; prefix: string; tags: string[]; line: number }[];
+  routers: { var: string; app: boolean; prefix: string; tags: string[]; deprecated: boolean; line: number; kind?: RouterKind; trailing_slash?: boolean }[];
+  /** `prefix` is null when Flask's `register_blueprint` gives none; `module` marks a Django `include('dotted.module')`. */
+  includes: { owner: string; target: string; prefix: string | null; tags: string[]; line: number; kind?: 'flask' | 'django'; regex?: boolean; module?: boolean }[];
   routes: ApiRouteFact[];
   models: ApiModelFact[];
   param_aliases: { name: string; kind: string; type: string | null; description: string | null }[];
+  view_routes?: ApiViewRouteFact[];
+  registrations?: { owner: string; prefix: string; view: string; line: number }[];
+  views?: ApiViewFact[];
+  /** Modules of `from x import *`. */
+  stars?: string[];
+  root_urlconf?: string;
 }
 
 export interface EndpointParam {
@@ -57,6 +115,7 @@ export interface EndpointParam {
 export interface EndpointRecord {
   path: string;
   line: number;
+  /** `ANY` for a Django view that does not limit its methods. */
   method: string;
   route: string;
   summary: string | null;
@@ -70,7 +129,7 @@ export interface EndpointRecord {
   statusCode: string | null;
   dependencies: string[];
   extra: string | null;
-  /** The router was found under a FastAPI app through `include_router`; false for a router nobody includes. */
+  /** The router was found under an app or the root URLconf; false for a router nobody includes. */
   mounted: boolean;
 }
 
@@ -89,6 +148,7 @@ const MAX_CHAINS = 20;
 const join = (...parts: string[]): string => parts.join('').replace(/\/{2,}/g, '/');
 /** A prefix that is a plain string; a computed one (`<settings.PREFIX>`) cannot be known statically and counts as empty. */
 const fixed = (v: unknown): string => (typeof v === 'string' && !v.startsWith('<') ? v : '');
+const absolute = (route: string): string => join('/', route);
 const key = (file: string, name: string) => `${file}\u0000${name}`;
 
 /** The type with `Optional[...]`, `| None` and container wrappers removed: `Optional[list[Foo]]` -> `Foo`. */
@@ -107,6 +167,48 @@ interface Chain {
   tags: string[];
   deprecated: boolean;
   mounted: boolean;
+  /** Parameters in the prefixes above; FastAPI handlers declare theirs, so it stays empty there. */
+  params: EndpointParam[];
+}
+
+const ROOT: Chain = { prefix: '', tags: [], deprecated: false, mounted: true, params: [] };
+const URLCONF = 'urlpatterns';
+const MAX_REEXPORTS = 8;
+
+type Resolve = (file: string, spec: string) => string | null;
+
+/**
+ * Finds what a name used in `file` refers to: a local definition, an imported one (`from .auth import router as r`), an
+ * attribute of an imported module (`views.UserList`), also through re-exports and star imports of packages.
+ */
+function createLookup(facts: ReadonlyMap<string, ApiFacts>, resolveModule: Resolve) {
+  return function lookup(file: string, expr: string, has: (k: string) => boolean, depth = 0): { file: string; name: string } | null {
+    if (has(key(file, expr))) return { file, name: expr };
+    const f = facts.get(file);
+    if (!f || depth > MAX_REEXPORTS) return null;
+    const follow = (to: string | null, name: string) => (to && (to !== file || name !== expr) ? lookup(to, name, has, depth + 1) : null);
+    const [head, ...rest] = expr.split('.');
+    const alias = f.aliases[head!];
+    if (alias) {
+      // `from . import auth` (module alias) or `from .auth import router as r` (variable alias)
+      if (rest.length) {
+        const asModule = resolveModule(file, `${alias.module}${alias.module.endsWith('.') || !alias.name ? '' : '.'}${alias.name ?? ''}`);
+        const hit = follow(asModule, rest.join('.'));
+        if (hit) return hit;
+      }
+      return alias.name ? follow(resolveModule(file, alias.module), [alias.name, ...rest].join('.')) : null;
+    }
+    // `import shop.views` leaves the full module name in the expression
+    if (rest.length) {
+      const hit = follow(resolveModule(file, expr.slice(0, expr.lastIndexOf('.'))), rest.at(-1)!);
+      if (hit) return hit;
+    }
+    for (const star of f.stars ?? []) {
+      const hit = follow(resolveModule(file, star), expr);
+      if (hit) return hit;
+    }
+    return null;
+  };
 }
 
 /**
@@ -121,41 +223,64 @@ export function resolveEndpoints(
   const routers = new Map<string, ApiFacts['routers'][number]>();
   for (const [file, f] of facts) for (const r of f.routers) routers.set(key(file, r.var), r);
 
-  /** Router or app a name in `file` refers to: a local variable, an imported variable, or `module.var`. */
+  const lookup = createLookup(facts, resolveModule);
+  const isRouter = (k: string) => routers.has(k);
   const target = (file: string, expr: string): string | null => {
-    const f = facts.get(file);
-    if (routers.has(key(file, expr))) return key(file, expr);
-    const [head, ...rest] = expr.split('.');
-    const alias = f?.aliases[head!];
-    if (!alias) return null;
-    // `from . import auth` (module alias) or `from .auth import router as r` (variable alias)
-    const asModule = resolveModule(file, `${alias.module}${alias.module.endsWith('.') || !alias.name ? '' : '.'}${alias.name ?? ''}`);
-    if (asModule && rest.length) return routers.has(key(asModule, rest.join('.'))) ? key(asModule, rest.join('.')) : null;
-    const inModule = resolveModule(file, alias.module);
-    if (inModule && alias.name && !rest.length && routers.has(key(inModule, alias.name))) return key(inModule, alias.name);
-    return null;
+    const hit = lookup(file, expr, isRouter);
+    return hit && key(hit.file, hit.name);
+  };
+  /** What a Django `include()` or `urlpatterns += x` names: a list, `router.urls`, or a module with `urlpatterns`. */
+  const djangoTarget = (file: string, inc: ApiFacts['includes'][number]): string | null => {
+    if (inc.module) {
+      const module = resolveModule(file, inc.target);
+      return module && target(module, URLCONF);
+    }
+    return target(file, inc.target) ?? target(file, inc.target.replace(/\.urls$/, '')) ?? target(file, `${inc.target}.${URLCONF}`);
   };
 
-  const parents = new Map<string, { from: string; prefix: string; tags: string[] }[]>();
+  // `from` is null for a blueprint registered on an app that is only a function parameter
+  const parents = new Map<string, { from: string | null; include: ApiFacts['includes'][number] }[]>();
   for (const [file, f] of facts) {
-    for (const inc of f.includes) {
-      const to = target(file, inc.target);
-      const from = routers.has(key(file, inc.owner)) ? key(file, inc.owner) : null;
-      if (!to || !from || to === from) continue;
-      const list = parents.get(to) ?? [];
-      list.push({ from, prefix: fixed(inc.prefix), tags: inc.tags });
-      parents.set(to, list);
+    for (const include of f.includes) {
+      const to = include.kind === 'django' ? djangoTarget(file, include) : target(file, include.target);
+      const from = target(file, include.owner);
+      if (!to || to === from || (!from && include.kind !== 'flask')) continue;
+      parents.set(to, [...(parents.get(to) ?? []), { from, include }]);
     }
   }
 
+  // Django serves the URLconf named in the settings; without one, every URLconf nobody includes counts as served.
+  const roots = new Set<string>();
+  for (const [file, f] of facts) {
+    const module = f.root_urlconf ? resolveModule(file, f.root_urlconf) : null;
+    if (module && routers.has(key(module, URLCONF))) roots.add(key(module, URLCONF));
+  }
+  const isApp = (k: string, r: ApiFacts['routers'][number]) => r.app || (r.kind === 'django' && r.var === URLCONF && (!roots.size || roots.has(k)));
+
   const chainsOf = (k: string, seen: Set<string>): Chain[] => {
     const own = routers.get(k)!;
-    const above = (parents.get(k) ?? []).filter((p) => !seen.has(p.from));
-    if (!above.length) return [{ prefix: fixed(own.prefix), tags: own.tags, deprecated: own.deprecated, mounted: own.app }];
+    const flask = own.kind === 'flask';
+    const ownPrefix: UrlPart = flask ? parseUrl(own.prefix, 'flask') : { text: fixed(own.prefix), params: [] };
+    const above = (parents.get(k) ?? []).filter((p) => !p.from || !seen.has(p.from));
+    if (!above.length) return [{ prefix: ownPrefix.text, tags: own.tags, deprecated: own.deprecated, mounted: isApp(k, own), params: ownPrefix.params }];
     const out: Chain[] = [];
-    for (const p of above) {
-      for (const c of chainsOf(p.from, new Set([...seen, k]))) {
-        out.push({ prefix: join(c.prefix, p.prefix, fixed(own.prefix)), tags: [...c.tags, ...p.tags, ...own.tags], deprecated: c.deprecated || own.deprecated, mounted: c.mounted });
+    for (const { from, include } of above) {
+      for (const c of from ? chainsOf(from, new Set([...seen, k])) : [ROOT]) {
+        let prefix: string;
+        let params: EndpointParam[] = [];
+        if (flask) {
+          // Unlike FastAPI, a prefix given to register_blueprint replaces the blueprint's own one.
+          const part = include.prefix === null ? ownPrefix : parseUrl(include.prefix, 'flask');
+          prefix = joinFlask(c.prefix, part.text);
+          params = part.params;
+        } else if (include.kind === 'django') {
+          const part = parseUrl(include.prefix ?? '', include.regex ? 'regex' : 'django');
+          prefix = c.prefix + part.text;
+          params = part.params;
+        } else {
+          prefix = join(c.prefix, fixed(include.prefix), ownPrefix.text);
+        }
+        out.push({ prefix, tags: [...c.tags, ...include.tags, ...own.tags], deprecated: c.deprecated || own.deprecated, mounted: c.mounted, params: [...c.params, ...params] });
       }
     }
     return out.slice(0, MAX_CHAINS);
@@ -176,8 +301,23 @@ export function resolveEndpoints(
   const endpoints: EndpointRecord[] = [];
   for (const [file, f] of facts) {
     for (const r of f.routes) {
-      const k = key(file, r.owner);
-      if (!routers.has(k)) continue;
+      const k = target(file, r.owner);
+      if (routers.get(k ?? '')?.kind === 'flask' || (!k && r.flask)) {
+        if (r.path && !r.path.startsWith('/')) continue; // a computed rule
+        const url = parseUrl(r.path, 'flask');
+        const model = baseType(r.response_model);
+        for (const c of k ? chainsOf(k, new Set()) : [ROOT]) {
+          for (const method of r.methods) {
+            endpoints.push({
+              path: file, line: r.line, method, route: absolute(joinFlask(c.prefix, url.text)), summary: null, description: r.description, tags: [], deprecated: false,
+              handler: r.handler, params: mergeParams([...c.params, ...url.params], r.reads ?? []), bodyModel: null, responseModel: modelByName.has(model) ? model : null,
+              statusCode: null, dependencies: [...new Set(r.guards ?? [])], extra: null, mounted: c.mounted,
+            });
+          }
+        }
+        continue;
+      }
+      if (!k || r.flask !== undefined) continue;
       const params: EndpointParam[] = [];
       let bodyModel: string | null = null;
       for (const p of r.params) {
@@ -201,6 +341,100 @@ export function resolveEndpoints(
       }
     }
   }
+  endpoints.push(...viewEndpoints(facts, { lookup, target, chainsOf: (k) => chainsOf(k, new Set()), routers, modelByName }));
   endpoints.sort((a, b) => a.route.localeCompare(b.route) || a.method.localeCompare(b.method));
   return { endpoints, models };
+}
+
+interface ViewContext {
+  lookup: ReturnType<typeof createLookup>;
+  target: (file: string, expr: string) => string | null;
+  chainsOf: (k: string) => Chain[];
+  routers: ReadonlyMap<string, ApiFacts['routers'][number]>;
+  modelByName: ReadonlyMap<string, ModelRecord>;
+}
+
+/** Endpoints whose URL and handler are declared apart: Django URLconfs, DRF routers, Flask `add_url_rule` and `add_resource`. */
+function viewEndpoints(facts: ReadonlyMap<string, ApiFacts>, ctx: ViewContext): EndpointRecord[] {
+  const views = new Map<string, Located>();
+  for (const [file, f] of facts) for (const view of f.views ?? []) views.set(key(file, view.name), { file, view });
+  const isView = (k: string) => views.has(k);
+  const find = (file: string, expr: string): Located | null => {
+    const hit = ctx.lookup(file, expr, isView);
+    return hit && views.get(key(hit.file, hit.name))!;
+  };
+  const resolved = new Map<ApiViewFact, ResolvedView>();
+  const resolve = (at: Located): ResolvedView => {
+    let view = resolved.get(at.view);
+    if (!view) resolved.set(at.view, (view = resolveView(at, find)));
+    return view;
+  };
+
+  const out: EndpointRecord[] = [];
+  const emit = (chains: Chain[], url: UrlPart, flask: boolean, e: Pick<EndpointRecord, 'path' | 'line' | 'method' | 'handler' | 'description' | 'dependencies'> & { reads: ApiReadFact[]; serializer?: string | null }) => {
+    const model = e.serializer && ctx.modelByName.has(e.serializer) ? e.serializer : null;
+    const { reads, serializer: _, ...rest } = e;
+    for (const c of chains) {
+      out.push({
+        ...rest, dependencies: [...new Set(e.dependencies)], route: absolute(flask ? joinFlask(c.prefix, url.text) : c.prefix + url.text),
+        summary: null, tags: c.tags, deprecated: false, params: mergeParams([...c.params, ...url.params], reads),
+        bodyModel: ['POST', 'PUT', 'PATCH'].includes(e.method) ? model : null, responseModel: e.method === 'DELETE' ? null : model,
+        statusCode: null, extra: null, mounted: c.mounted,
+      });
+    }
+  };
+
+  /** One method of a class: `member` is the class method behind it (`get`, or a viewset action). */
+  const emitMember = (chains: Chain[], url: UrlPart, flask: boolean, at: Located, method: string, member: string, wrappers: string[]) => {
+    const view = resolve(at);
+    const action = view.actions.find((a) => a.name === member);
+    const handler = action ?? view.handlers[member];
+    const own = view.own.handlers?.[member] ?? view.own.actions?.find((a) => a.name === member);
+    const permissions = action?.permissions ?? view.permissions;
+    emit(chains, url, flask, {
+      path: at.file, line: own?.line ?? at.view.line, method, handler: member === 'any' ? at.view.name : `${at.view.name}.${member}`, description: handler?.description ?? at.view.description,
+      dependencies: [...wrappers, ...view.dependencies, ...permissions, ...(handler?.dependencies ?? [])], reads: handler?.params ?? [],
+      // An extra action often takes something else than the viewset's serializer, so only its own one is shown.
+      serializer: action ? action.serializer : view.serializer,
+    });
+  };
+
+  for (const [file, f] of facts) {
+    for (const r of f.view_routes ?? []) {
+      const k = ctx.target(file, r.owner);
+      const flask = r.kind === 'flask';
+      if (!k && !flask) continue;
+      const chains = k ? ctx.chainsOf(k) : [ROOT];
+      const url = parseUrl(r.path, flask ? 'flask' : r.regex ? 'regex' : 'django');
+      const at = find(file, r.view);
+      if (at?.view.cls) {
+        if (r.actions) {
+          for (const [method, action] of Object.entries(r.actions)) if (resolve(at).permits(method)) emitMember(chains, url, flask, at, method, action, r.dependencies);
+          continue;
+        }
+        for (const method of r.methods ?? resolve(at).methods ?? [flask ? 'GET' : 'ANY']) {
+          emitMember(chains, url, flask, at, method, method.toLowerCase(), r.dependencies);
+        }
+        continue;
+      }
+      // A function, or a view from a library: the line of the URL is all there is to show for the latter.
+      const methods = r.actions ? Object.keys(r.actions) : (r.methods ?? at?.view.methods ?? libraryMethods(r.view) ?? [flask ? 'GET' : 'ANY']);
+      for (const method of methods) {
+        emit(chains, url, flask, {
+          path: at?.file ?? file, line: at?.view.line ?? r.line, method, handler: at?.view.name ?? r.view, description: at?.view.description ?? null,
+          dependencies: [...r.dependencies, ...(at?.view.dependencies ?? [])], reads: at?.view.params ?? [],
+        });
+      }
+    }
+    for (const r of f.registrations ?? []) {
+      const k = ctx.target(file, r.owner);
+      const router = k ? ctx.routers.get(k) : undefined;
+      const at = find(file, r.view);
+      if (!k || router?.kind !== 'drf' || !at) continue;
+      for (const { url, actions } of viewsetRoutes(resolve(at), r.prefix, router.trailing_slash !== false)) {
+        for (const [method, action] of actions) emitMember(ctx.chainsOf(k), url, false, at, method, action, []);
+      }
+    }
+  }
+  return out;
 }

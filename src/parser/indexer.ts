@@ -557,7 +557,7 @@ async function syncGraphql(
 }
 
 /**
- * FastAPI endpoints. Each Python file's routers, includes, routes and models are kept as facts; when any Python file
+ * FastAPI, Flask and Django endpoints. Each Python file's routers, includes, routes and models are kept as facts; when any Python file
  * changed or went away (or `api` was never scanned), the endpoints of the whole service are recomputed from all facts,
  * because the full path of a route depends on routers included in other files.
  */
@@ -574,7 +574,7 @@ async function syncApi(
   if (!config.api.enabled) return;
   const { name, root } = service;
   const isPy = (rel: string) => languageOf(rel) === 'python';
-  const signature = '1';
+  const signature = '2'; // raise it when the extractor learns something, so that unchanged files are read again
   const rescan = (await getApiScanState(client, name)) !== signature;
   const pyChanged = changed.filter(isPy);
   if (!rescan && !pyChanged.length && !removed.some(isPy)) return;

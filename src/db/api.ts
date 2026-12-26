@@ -97,9 +97,10 @@ const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
  * prefix, route part, handler, parameter or field, then text.
  */
 export async function searchEndpoints(pool: pg.Pool, query: string, limit: number, service?: string): Promise<{ hits: EndpointHit[]; total: number }> {
-  const m = /^(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD)\s+(.+)$/i.exec(query.trim());
+  const m = /^(GET|POST|PUT|DELETE|PATCH|OPTIONS|HEAD|ANY)\s+(.+)$/i.exec(query.trim());
   const method = m ? m[1]!.toUpperCase() : null;
-  const q = (m ? m[2]! : query).trim();
+  // Routes are stored with `{id}`; accept the `<int:id>` that Flask and Django sources use.
+  const q = (m ? m[2]! : query).trim().replace(/<(?:[^<>:]+:)?(\w+)>/g, '{$1}');
   const like = `%${escapeLike(q)}%`;
   const { rows } = await pool.query(
     `SELECT e.*, count(*) OVER () AS total,
@@ -113,7 +114,7 @@ export async function searchEndpoints(pool: pg.Pool, query: string, limit: numbe
                                  AND jsonb_path_exists(mo.fields, '$[*] ? (@.name == $n)', jsonb_build_object('n', $1::text))) THEN 5
                  ELSE 6 END AS rank
        FROM codebase_api_endpoints e
-      WHERE ($4::text IS NULL OR service_name = $4) AND ($5::text IS NULL OR method = $5)
+      WHERE ($4::text IS NULL OR service_name = $4) AND ($5::text IS NULL OR method IN ($5, 'ANY'))
         AND (route ILIKE $2 OR handler ILIKE $2 OR summary ILIKE $2 OR description ILIKE $2 OR extra ILIKE $2
              OR EXISTS (SELECT 1 FROM unnest(tags) t WHERE t ILIKE $2)
              OR EXISTS (SELECT 1 FROM jsonb_array_elements(params) p WHERE lower(p->>'name') = lower($1))

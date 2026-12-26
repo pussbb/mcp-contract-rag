@@ -103,7 +103,7 @@ Always set `apiKey` for such a provider: without it, `OPENAI_API_KEY` is sent to
 | `graphql.enabled` | `true` | Index GraphQL schemas and operations for `find_graphql` |
 | `graphql.exclude` | `(^\|/)(__generated__\|generated\|gql-generated)/\|\.generated\.` | Case-insensitive regex of paths skipped (generated code repeats every operation) |
 | `graphql.maxFileBytes` | `5000000` | larger schema files are skipped |
-| `api.enabled` | `true` | Index FastAPI endpoints from Python source for `find_endpoint` |
+| `api.enabled` | `true` | Index FastAPI, Flask and Django (REST framework) endpoints from Python source for `find_endpoint` |
 | `checks.commands[]` | `[]` | commands agents may run by name: `name`, `command` (string: shell, array: direct), optional `description`, `cwd`, `timeoutMs` (600000), `failurePattern`. See [`plugins.md`](./plugins.md) |
 | `checks.outputChars` / `waitMs` | `4000` / `50000` | output kept per run / how long `run_check` waits before it answers `running` |
 | `databases[]` | `[]` | your own PostgreSQL databases, read-only: `name`, `url`, `queries[]` (`name`, `sql`, `params`, `description`), `allowSql` (`false`), `maxRows` (100), `timeoutMs` (10000). See [`plugins.md`](./plugins.md) |

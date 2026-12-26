@@ -28,7 +28,7 @@ An index of the exported contracts, import graph and docs of this codebase, serv
 | What do the docs say about X? | `search_documents` |
 | Translation key or visible text: languages, missing ones, where used | `find_text` |
 | GraphQL field, type, enum value or variable | `find_graphql` |
-| FastAPI endpoint: parameters, models, handler | `find_endpoint` |
+| FastAPI, Flask or Django endpoint: parameters, models, handler | `find_endpoint` |
 | Services, unused exports | `list_services`, `find_dead_code` |
 
 Some projects also have `check_results` / `run_check` (tests and lint: read the last result before running again), `db_schema` / `db_query` (read-only database access) and tools of their own.
