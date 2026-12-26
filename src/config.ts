@@ -52,8 +52,8 @@ const schema = z.object({
     model: z.string().optional(),
     /** API key; falls back to OPENAI_API_KEY / ANTHROPIC_API_KEY. Not needed for a local server. Prefer `${ENV_VAR}` over a literal. */
     apiKey: z.string().optional(),
-    /** Sampling temperature; `null` omits it (some hosted models reject any value but their default). */
-    temperature: z.number().min(0).max(2).nullable().default(0),
+    /** Sampling temperature. Unset: 0 for openai, left out for anthropic (current Claude models reject it). `null` always leaves it out. */
+    temperature: z.number().min(0).max(2).nullable().optional(),
     timeoutMs: int.default(8000),
     /** After a failed model call, skip the model for this long (ms) and return the ranked rows. 0 disables. */
     cooldownMs: int.default(60000),
@@ -67,7 +67,7 @@ const schema = z.object({
     model: z.string().optional(),
     /** Falls back to `triage.apiKey` for the same url, then to OPENAI_API_KEY / ANTHROPIC_API_KEY. */
     apiKey: z.string().optional(),
-    /** Unset: `triage.temperature` for openai, left out for anthropic (current Claude models reject it). */
+    /** Unset: the same as `triage.temperature`. */
     temperature: z.number().min(0).max(2).nullable().optional(),
     /** Below the 60 s after which many MCP clients give up on a tool call. */
     timeoutMs: int.default(50000),

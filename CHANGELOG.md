@@ -11,6 +11,10 @@
 
 - `new-plugin` adds the plugin to `contract-rag.yaml`.
 
+### Fixed
+
+- `triage.provider: anthropic` sent `temperature: 0` by default, which current Claude models reject, so every search fell back to the unfiltered rows. It is no longer sent unless you set it.
+
 ## 0.3.0
 
 ### Breaking

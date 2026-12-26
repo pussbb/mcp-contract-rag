@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { config } from '../src/config.js';
+import { config, loadConfig } from '../src/config.js';
 import { resolveTriage, selectIndexes, type TriageSettings } from '../src/triage/client.js';
 
 interface Seen { path: string; headers: IncomingMessage['headers']; body: any }
@@ -93,4 +96,18 @@ test('resolveTriage fills provider defaults and reads the key from the environme
   const openai = resolveTriage({ ...base, provider: 'openai', url: 'https://api.openai.com/v1/', model: 'gpt-4o-mini' }, { OPENAI_API_KEY: 'sk-env' });
   assert.deepEqual([openai.url, openai.model, openai.apiKey], ['https://api.openai.com/v1', 'gpt-4o-mini', 'sk-env']);
   assert.equal(resolveTriage({ ...base, apiKey: 'explicit' }, { OPENAI_API_KEY: 'sk-env' }).apiKey, 'explicit');
+});
+
+test('the default temperature is 0 for openai and left out for anthropic; a set value always wins', () => {
+  const at = (provider: 'openai' | 'anthropic', temperature?: number | null) => resolveTriage({ ...config.triage, provider, temperature }, {}).temperature;
+  assert.deepEqual([at('openai'), at('anthropic')], [0, null]); // current Claude models answer 400 to any value but 1
+  assert.deepEqual([at('openai', null), at('openai', 0.5), at('anthropic', 1)], [null, 0.5, 1]);
+});
+
+test('the config leaves an unset temperature unset, so that the provider decides', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'crag-temperature-'));
+  const file = path.join(dir, 'contract-rag.yaml');
+  writeFileSync(file, 'triage: { provider: anthropic }\n');
+  assert.equal(resolveTriage(loadConfig(file).triage, {}).temperature, null);
+  rmSync(dir, { recursive: true });
 });

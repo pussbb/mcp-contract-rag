@@ -29,10 +29,10 @@ database:
 | `database.schema` | `contract_rag` | PostgreSQL schema holding all tables. Created on first use; must be a plain identifier. Use a different schema per environment or project to share one database |
 | `database.poolSize` | `4` | pg pool size |
 | `triage.enabled` / `timeoutMs` / `keep` | on, `8000`, `3` | Tier 2 LLM that narrows the ranked rows; any failure falls back to the ranked rows |
-| `triage.provider` | `openai` | `openai`: any OpenAI-compatible `/chat/completions` endpoint (LM Studio, Ollama, OpenAI, OpenRouter, Azure). `anthropic`: the Anthropic Messages API (`/v1/messages`, a forced tool call returns the picks) |
+| `triage.provider` | `openai` | `openai`: any OpenAI-compatible `/chat/completions` endpoint (LM Studio, Ollama, OpenAI, OpenRouter, Azure). `anthropic`: the Anthropic Messages API (`/v1/messages`, a forced tool call returns the picks, so use a model that allows one: Claude Haiku 5.5 does, Claude Sonnet 5.6 does not) |
 | `triage.url` / `model` | per provider: `http://localhost:1234/v1` + `local-model` (openai), `https://api.anthropic.com` + `claude-haiku-5-5` (anthropic) | API base URL and model name. For OpenAI itself use `url: https://api.openai.com/v1` and a model such as `gpt-4o-mini` |
 | `triage.apiKey` | none | Key for a hosted provider. When unset, `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` is used; a local server needs none. Put it in the environment or write `apiKey: ${ANTHROPIC_API_KEY}`, not a literal, so it stays out of the YAML. It is sent only to `url` |
-| `triage.temperature` | `0` | Sampling temperature; `null` omits it, for hosted models that accept only their default |
+| `triage.temperature` | `0` (openai), not sent (anthropic) | Sampling temperature. Current Claude models reject any value but their default; `null` leaves it out for other hosted models that do the same |
 
 **A hosted triage provider receives data from your index**: the ranked candidates' names, signatures and JSDoc descriptions for `match_internal_utilities`, and document openings and matching passages for `search_documents`. Never source bodies or whole files, but still your internal API surface and docs. Keep the default local server if that must not leave the machine. Example for Anthropic:
 
@@ -45,7 +45,7 @@ triage:
 ```
 | `triage.cooldownMs` | `60000` | after a failed local-model call, skip the model for this long and return the ranked rows (0 disables); avoids waiting for `timeoutMs` on every call while LM Studio is down |
 | `llm.provider` / `url` / `model` / `apiKey` | the ones in `triage` | model behind `llm()` in plugins ([`plugins.md`](./plugins.md)); used even when `triage.enabled` is off. Analysis usually needs a larger model than triage. Triage's url and key are not reused for another provider, nor its key for another `url`; `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` still apply. **A hosted provider receives whatever the plugin passes in** |
-| `llm.temperature` | `triage.temperature` (openai), not sent (anthropic) | current Claude models reject any value but their default |
+| `llm.temperature` | same as `triage.temperature` | see there |
 | `llm.timeoutMs` / `maxInputChars` / `maxOutputTokens` | `50000` / `60000` / `8192` | request timeout (many MCP clients give up after 60 s) / longer input is an error / output limit including thinking, anthropic only |
 | `embeddings.enabled` | `false` | Semantic search over exports with pgvector, see [`architecture.md`](./architecture.md). Needs the `vector` extension (`pgvector/pgvector:pg18`, what `docker-compose.yml` uses). `yarn index` embeds every export without a vector; searches that cannot reach the endpoint fall back to keywords |
 | `embeddings.url` / `model` / `apiKey` | `http://localhost:1234/v1`, `text-embedding-nomic-embed-text-v2-moe`, none | OpenAI-compatible `/embeddings` endpoint (LM Studio, Ollama, OpenAI, ...) and the model id it lists. A key falls back to `OPENAI_API_KEY`; a local server needs none. **A hosted endpoint receives the name, description and signature of every export** |

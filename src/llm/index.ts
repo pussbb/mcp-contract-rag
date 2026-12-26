@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { config } from '../config.js';
-import { anthropicMessage, describeModel, openAiJson, PROVIDER_DEFAULTS, type ModelSettings, type Prompt } from './http.js';
+import { anthropicMessage, DEFAULT_TEMPERATURE, describeModel, openAiJson, PROVIDER_DEFAULTS, type ModelSettings, type Prompt } from './http.js';
 
 export interface LlmSettings extends ModelSettings {
   maxInputChars: number;
@@ -24,14 +24,14 @@ export function resolveLlm(cfg: Pick<typeof config, 'llm' | 'triage'> = config, 
   const provider = llm.provider ?? triage.provider;
   const d = PROVIDER_DEFAULTS[provider];
   const base = provider === triage.provider ? triage : undefined;
+  const temperature = llm.temperature === undefined ? base?.temperature : llm.temperature; // null is a choice too: send none
   const sameHost = !llm.url || llm.url === base?.url;
   return {
     provider,
     url: (llm.url || base?.url || d.url).replace(/\/+$/, ''),
     model: llm.model || base?.model || d.model,
     apiKey: llm.apiKey || (sameHost ? base?.apiKey : undefined) || env[d.keyEnv] || undefined,
-    // Current Claude models reject any temperature but their default.
-    temperature: llm.temperature !== undefined ? llm.temperature : provider === 'anthropic' ? null : base ? base.temperature : 0,
+    temperature: temperature === undefined ? DEFAULT_TEMPERATURE[provider] : temperature,
     timeoutMs: llm.timeoutMs,
     maxInputChars: llm.maxInputChars,
     maxOutputTokens: llm.maxOutputTokens,
