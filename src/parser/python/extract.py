@@ -233,6 +233,15 @@ def handler_params(fn, path):
     return params, deps
 
 
+def declared_dependencies(call):
+    """`dependencies=[Depends(auth)]` of an app, router, include or route. A computed list is kept as its source text."""
+    node = kwarg(call, "dependencies")
+    if node is None or (isinstance(node, ast.Constant) and node.value is None):
+        return []
+    elements = node.elts if isinstance(node, (ast.List, ast.Tuple)) else [node]
+    return [clip(ast.unparse(e.args[0] if call_name(e) in ("Depends", "Security") and e.args else e)) for e in elements]
+
+
 def route_from_decorator(dec, fn):
     if not isinstance(dec, ast.Call) or not isinstance(dec.func, ast.Attribute):
         return None
@@ -247,9 +256,7 @@ def route_from_decorator(dec, fn):
     description = kwarg(dec, "description")
     extra = kwarg(dec, "openapi_extra")
     params, deps = handler_params(fn, path)
-    for d in dec.keywords:
-        if d.arg == "dependencies" and isinstance(d.value, (ast.List, ast.Tuple)):
-            deps.extend(clip(ast.unparse(e.args[0]) if call_name(e) == "Depends" and e.args else ast.unparse(e)) for e in d.value.elts)
+    deps.extend(declared_dependencies(dec))
     resp = kwarg(dec, "response_model")
     status = kwarg(dec, "status_code")
     return {
@@ -706,6 +713,7 @@ def extract_api(tree, package=False):
                     "prefix": literal(prefix) if prefix is not None else "",
                     "tags": str_list(kwarg(value, "tags")),
                     "deprecated": bool(literal(kwarg(value, "deprecated"))) if kwarg(value, "deprecated") is not None else False,
+                    "dependencies": declared_dependencies(value),
                     "line": node.lineno,
                 })
             # Documentation-only parameter types: `LimitParam = Annotated[int, Query(description=...)]`
@@ -721,7 +729,7 @@ def extract_api(tree, package=False):
             facts["includes"].append({
                 "owner": ast.unparse(node.func.value), "target": ast.unparse(node.args[0]),
                 "prefix": literal(prefix) if prefix is not None else "",
-                "tags": str_list(kwarg(node, "tags")), "line": node.lineno,
+                "tags": str_list(kwarg(node, "tags")), "dependencies": declared_dependencies(node), "line": node.lineno,
             })
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for dec in node.decorator_list:

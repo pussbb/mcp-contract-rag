@@ -73,8 +73,10 @@ describe('FastAPI demo project', { skip }, () => {
     assert.deepEqual(models.find((m) => m.name === 'ItemIn')!.fields.map((f) => [f.name, f.required]), [['price', true], ['tags', false], ['note', false]]);
   });
 
-  it('adds the dependencies of a router to its endpoints', { todo: 'APIRouter(dependencies=) and include_router(dependencies=) are not extracted' }, async () => {
+  it('adds the dependencies of a router to its endpoints', async () => {
     const { get } = await demo();
     assert.deepEqual(get('GET', '/api/v1/users/{user_id}/files/{file_path:path}').dependencies, ['deps.get_current_user']);
+    assert.deepEqual(get('GET', '/api/v1/users/me').dependencies, ['deps.get_current_user']); // also declared by the handler
+    assert.deepEqual(get('GET', '/health').dependencies, []);
   });
 });

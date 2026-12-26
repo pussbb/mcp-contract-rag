@@ -88,6 +88,21 @@ describe('FastAPI endpoint extraction', () => {
     assert.deepEqual(user.fields.map((f) => [f.name, f.required, f.description]), [['email', true, 'Login e-mail.'], ['age', false, 'Age in years.']]);
   });
 
+  it('adds dependencies of the app, include and router above a route, per include', { skip }, async () => {
+    const files = {
+      'main.py': 'from fastapi import FastAPI, Depends\nfrom r import router\napp = FastAPI(dependencies=[Depends(log)])\napp.include_router(router, prefix="/a", dependencies=[Depends(auth)])\napp.include_router(router, prefix="/b", dependencies=COMMON)\napp.include_router(router, prefix="/c", dependencies=None)\n',
+      'r.py': 'from fastapi import APIRouter, Depends, Security\nrouter = APIRouter(dependencies=[Security(scope, scopes=["x"])])\n@router.get("/x", dependencies=[Depends(own), Depends(log)])\ndef x(): ...\n',
+    };
+    const out = await runExtractor(config.languages.python.command, [EXTRACTOR], files);
+    const facts = new Map(Object.entries(out).map(([file, r]) => [file, r.api!]));
+    const { endpoints: e } = resolveEndpoints(facts, createResolver('/nonexistent-root', new Set(Object.keys(files))));
+    assert.deepEqual(e.map((x) => [x.route, x.dependencies]), [
+      ['/a/x', ['log', 'auth', 'scope', 'own']],
+      ['/b/x', ['log', 'COMMON', 'scope', 'own']],
+      ['/c/x', ['log', 'scope', 'own']],
+    ]);
+  });
+
   it('strips Optional and containers from a type', () => {
     assert.equal(baseType('Optional[list[Foo]]'), 'Foo');
     assert.equal(baseType('Foo | None'), 'Foo');

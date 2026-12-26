@@ -574,7 +574,7 @@ async function syncApi(
   if (!config.api.enabled) return;
   const { name, root } = service;
   const isPy = (rel: string) => languageOf(rel) === 'python';
-  const signature = '2'; // raise it when the extractor learns something, so that unchanged files are read again
+  const signature = '3'; // raise it when the extractor learns something, so that unchanged files are read again
   const rescan = (await getApiScanState(client, name)) !== signature;
   const pyChanged = changed.filter(isPy);
   if (!rescan && !pyChanged.length && !removed.some(isPy)) return;

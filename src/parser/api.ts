@@ -90,9 +90,9 @@ export interface ApiModelFact {
 
 export interface ApiFacts {
   aliases: Record<string, { module: string; name?: string }>;
-  routers: { var: string; app: boolean; prefix: string; tags: string[]; deprecated: boolean; line: number; kind?: RouterKind; trailing_slash?: boolean }[];
+  routers: { var: string; app: boolean; prefix: string; tags: string[]; deprecated: boolean; line: number; dependencies?: string[]; kind?: RouterKind; trailing_slash?: boolean }[];
   /** `prefix` is null when Flask's `register_blueprint` gives none; `module` marks a Django `include('dotted.module')`. */
-  includes: { owner: string; target: string; prefix: string | null; tags: string[]; line: number; kind?: 'flask' | 'django'; regex?: boolean; module?: boolean }[];
+  includes: { owner: string; target: string; prefix: string | null; tags: string[]; line: number; dependencies?: string[]; kind?: 'flask' | 'django'; regex?: boolean; module?: boolean }[];
   routes: ApiRouteFact[];
   models: ApiModelFact[];
   param_aliases: { name: string; kind: string; type: string | null; description: string | null }[];
@@ -167,11 +167,13 @@ interface Chain {
   tags: string[];
   deprecated: boolean;
   mounted: boolean;
+  /** `dependencies=` of the FastAPI app, routers and `include_router` calls above, outermost first, as FastAPI runs them. */
+  dependencies: string[];
   /** Parameters in the prefixes above; FastAPI handlers declare theirs, so it stays empty there. */
   params: EndpointParam[];
 }
 
-const ROOT: Chain = { prefix: '', tags: [], deprecated: false, mounted: true, params: [] };
+const ROOT: Chain = { prefix: '', tags: [], deprecated: false, mounted: true, dependencies: [], params: [] };
 const URLCONF = 'urlpatterns';
 const MAX_REEXPORTS = 8;
 
@@ -262,7 +264,7 @@ export function resolveEndpoints(
     const flask = own.kind === 'flask';
     const ownPrefix: UrlPart = flask ? parseUrl(own.prefix, 'flask') : { text: fixed(own.prefix), params: [] };
     const above = (parents.get(k) ?? []).filter((p) => !p.from || !seen.has(p.from));
-    if (!above.length) return [{ prefix: ownPrefix.text, tags: own.tags, deprecated: own.deprecated, mounted: isApp(k, own), params: ownPrefix.params }];
+    if (!above.length) return [{ prefix: ownPrefix.text, tags: own.tags, deprecated: own.deprecated, mounted: isApp(k, own), dependencies: own.dependencies ?? [], params: ownPrefix.params }];
     const out: Chain[] = [];
     for (const { from, include } of above) {
       for (const c of from ? chainsOf(from, new Set([...seen, k])) : [ROOT]) {
@@ -280,7 +282,7 @@ export function resolveEndpoints(
         } else {
           prefix = join(c.prefix, fixed(include.prefix), ownPrefix.text);
         }
-        out.push({ prefix, tags: [...c.tags, ...include.tags, ...own.tags], deprecated: c.deprecated || own.deprecated, mounted: c.mounted, params: [...c.params, ...params] });
+        out.push({ prefix, tags: [...c.tags, ...include.tags, ...own.tags], deprecated: c.deprecated || own.deprecated, mounted: c.mounted, dependencies: [...c.dependencies, ...(include.dependencies ?? []), ...(own.dependencies ?? [])], params: [...c.params, ...params] });
       }
     }
     return out.slice(0, MAX_CHAINS);
@@ -335,7 +337,7 @@ export function resolveEndpoints(
           endpoints.push({
             path: file, line: r.line, method, route: join(c.prefix, r.path), summary: r.summary, description: r.description,
             tags: [...new Set([...c.tags, ...r.tags])], deprecated: c.deprecated || r.deprecated, handler: r.handler, params,
-            bodyModel, responseModel, statusCode: r.status_code, dependencies: [...new Set(r.dependencies)], extra: r.extra, mounted: c.mounted,
+            bodyModel, responseModel, statusCode: r.status_code, dependencies: [...new Set([...c.dependencies, ...r.dependencies])], extra: r.extra, mounted: c.mounted,
           });
         }
       }

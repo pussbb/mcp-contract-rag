@@ -20,6 +20,7 @@ What to do when you upgrade: `docs/upgrading.md`.
 
 ### Fixed
 
+- `find_endpoint` left out the `dependencies=` of a FastAPI app, `APIRouter` or `include_router`, so a protected endpoint could look public.
 - `triage.provider: anthropic` sent `temperature: 0` by default, which current Claude models reject, so every search fell back to the unfiltered rows. It is no longer sent unless you set it.
 
 ## 0.3.0
